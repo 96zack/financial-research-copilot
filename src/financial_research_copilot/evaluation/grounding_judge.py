@@ -1,10 +1,13 @@
 import os
 
 from dotenv import load_dotenv
-from openai import OpenAI
 
 from financial_research_copilot.evaluation.grounding import (
     GroundingEvaluation,
+)
+from financial_research_copilot.generation.llm_client import (
+    create_openai_client,
+    execute_llm_request,
 )
 
 load_dotenv()
@@ -32,18 +35,27 @@ def evaluate_grounding(
     if not answer.strip() or not context.strip():
         raise ValueError("Answer and context cannot be empty")
 
-    api_key = os.getenv("OPENAI_API_KEY")
-    if not api_key:
-        raise ValueError("OPENAI_API_KEY is not configured")
+    # api_key = os.getenv("OPENAI_API_KEY")
+    # if not api_key:
+    #     raise ValueError("OPENAI_API_KEY is not configured")
 
-    client = OpenAI(api_key=api_key)
+    # client = OpenAI(api_key=api_key)
+    client = create_openai_client()
     model = os.getenv("OPENAI_MODEL", "gpt-5-mini")
 
-    response = client.responses.parse(
-        model=model,
-        instructions=GROUNDING_JUDGE_INSTRUCTIONS,
-        input=f"Context:\n{context}\n\nAnswer:\n{answer}",
-        text_format=GroundingEvaluation,
+    # response = client.responses.parse(
+    #     model=model,
+    #     instructions=GROUNDING_JUDGE_INSTRUCTIONS,
+    #     input=f"Context:\n{context}\n\nAnswer:\n{answer}",
+    #     text_format=GroundingEvaluation,
+    # )
+    response = execute_llm_request(
+        operation=lambda: client.responses.parse(
+            model=model,
+            instructions=GROUNDING_JUDGE_INSTRUCTIONS,
+            input=f"Context:\n{context}\n\nAnswer:\n{answer}",
+            text_format=GroundingEvaluation,
+        )
     )
 
     if response.output_parsed is None:

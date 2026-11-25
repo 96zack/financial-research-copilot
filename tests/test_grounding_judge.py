@@ -27,18 +27,20 @@ def test_evaluate_grounding():
     with (
         patch.dict("os.environ", {"OPENAI_API_KEY": "test-key"}),
         patch(
-            "financial_research_copilot.evaluation.grounding_judge.OpenAI"
-        ) as mock_openai,
+            "financial_research_copilot.evaluation.grounding_judge.create_openai_client"
+        ) as mock_create_client,
     ):
-        mock_openai.return_value.responses.parse.return_value = mock_response
+        mock_create_client.return_value.responses.parse.return_value.output_parsed = (
+            expected
+        )
 
         result = evaluate_grounding(
             answer="Product mix affected margins [Source 1].",
             context="[Source 1]\nProduct mix affected margins.",
         )
 
-    # TODO 1: Assert the returned result equals expected.
     assert result == expected
 
-    # TODO 2: Assert responses.parse() was called exactly once.
-    mock_openai.return_value.responses.parse.assert_called_once()
+    mock_create_client.assert_called_once_with()
+
+    mock_create_client.return_value.responses.parse.assert_called_once()
