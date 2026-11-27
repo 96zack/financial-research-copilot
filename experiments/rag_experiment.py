@@ -15,8 +15,14 @@ from financial_research_copilot.generation.rag_pipeline import (
     answer_question_structured,
     format_context,
 )
+from financial_research_copilot.observability.logging_config import (
+    configure_logging,
+)
 from financial_research_copilot.retrieval.search import top_k_search
 from financial_research_copilot.retrieval.vector_store import VectorStore
+
+configure_logging("INFO")
+
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 

@@ -1,4 +1,6 @@
+import logging
 import os
+import time
 from collections.abc import Callable
 from typing import TypeVar
 
@@ -17,8 +19,17 @@ from financial_research_copilot.generation.retry import (
 from financial_research_copilot.models.rag_response import (
     StructuredFinancialAnswer,
 )
+from financial_research_copilot.observability.cost import (
+    ModelPricing,
+    load_model_pricing,
+)
+from financial_research_copilot.observability.metrics import (
+    build_llm_request_metrics,
+    log_llm_request_metrics,
+)
 
 T = TypeVar("T")
+logger = logging.getLogger(__name__)
 
 RETRYABLE_LLM_EXCEPTIONS = (
     APIConnectionError,
@@ -81,7 +92,9 @@ def generate_answer(question: str, context: str) -> str:
             model=model,
             instructions=GROUNDING_INSTRUCTIONS,
             input=f"Context:\n{context}\n\nQuestion:\n{question}",
-        )
+        ),
+        model=model,
+        operation_name="text_generation",
     )
 
     # TODO 6: Return response.output_text
@@ -130,7 +143,9 @@ def generate_structured_answer(
             ),
             input=f"Context:\n{context}\n\nQuestion:\n{question}",
             text_format=StructuredFinancialAnswer,
-        )
+        ),
+        model=model,
+        operation_name="text_generation_structured",
     )
 
     if response.output_parsed is None:
@@ -162,21 +177,90 @@ def create_openai_client(
     return OpenAI(api_key=api_key, timeout=timeout, max_retries=0)
 
 
+# def execute_llm_request(
+#     operation: Callable[[], T],
+#     max_attempts: int = 3,
+# ) -> T:
+#     """Execute an LLM request with a shared retry policy."""
+#
+#     start = time.perf_counter()
+#     try:
+#         return execute_with_retry(
+#             operation=operation,
+#             retryable_exceptions=RETRYABLE_LLM_EXCEPTIONS,
+#             max_attempts=max_attempts,
+#             base_delay=1.0,
+#             max_delay=10.0,
+#             jitter=True,
+#             should_retry=should_retry_llm_error,
+#         )
+#     finally:
+#         end = time.perf_counter()
+#         elapsed_seconds = end - start
+#         elapsed_ms = elapsed_seconds * 1000
+#         logger.info("LLM request finished in %.2f ms", elapsed_ms)
+
+
 def execute_llm_request(
     operation: Callable[[], T],
     max_attempts: int = 3,
+    *,
+    model: str = "unknown",
+    operation_name: str = "unknown",
+    pricing: ModelPricing | None = None,
 ) -> T:
-    """Execute an LLM request with a shared retry policy."""
+    """Execute an LLM request with retry and telemetry."""
 
-    return execute_with_retry(
-        operation=operation,
-        retryable_exceptions=RETRYABLE_LLM_EXCEPTIONS,
-        max_attempts=max_attempts,
-        base_delay=1.0,
-        max_delay=10.0,
-        jitter=True,
-        should_retry=should_retry_llm_error,
-    )
+    start = time.perf_counter()
+
+    # TODO 1:
+    # Initialize response to None.
+    # Initialize success to False.
+    response: T | None = None
+    success = False
+
+    try:
+        response = execute_with_retry(
+            operation=operation,
+            retryable_exceptions=RETRYABLE_LLM_EXCEPTIONS,
+            max_attempts=max_attempts,
+            base_delay=1.0,
+            max_delay=10.0,
+            jitter=True,
+            should_retry=should_retry_llm_error,
+        )
+
+        # TODO 2:
+        # Mark success as True.
+        # Return response.
+        success = True
+        return response
+
+    finally:
+        elapsed_ms = (time.perf_counter() - start) * 1000
+
+        try:
+            if pricing is None:
+                try:
+                    pricing = load_model_pricing()
+                except ValueError:
+                    logger.warning("Invalid model pricing configuration")
+            llm_request_metrics = build_llm_request_metrics(
+                model=model,
+                operation=operation_name,
+                latency_ms=elapsed_ms,
+                success=success,
+                response=response,
+                pricing=pricing,
+            )
+
+            log_llm_request_metrics(llm_request_metrics)
+
+        except Exception as error:
+            logger.warning(
+                "Failed to record LLM telemetry (%s)",
+                type(error).__name__,
+            )
 
 
 def should_retry_llm_error(error: Exception) -> bool:

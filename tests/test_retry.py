@@ -1,3 +1,4 @@
+import logging
 from unittest.mock import MagicMock, call, patch
 
 import pytest
@@ -228,3 +229,94 @@ def test_execute_with_retry_respects_predicate():
     operation.assert_called_once()
     predicate.assert_called_once_with(error)
     mock_sleep.assert_not_called()
+
+
+def test_execute_with_retry_logs_recovery(caplog):
+    operation = MagicMock(
+        side_effect=[
+            ConnectionError("Temporary failure"),
+            "success",
+        ]
+    )
+
+    with (
+        patch("financial_research_copilot.generation.retry.time.sleep"),
+        caplog.at_level(logging.INFO),
+    ):
+        result = execute_with_retry(
+            operation=operation,
+            retryable_exceptions=(ConnectionError,),
+            max_attempts=3,
+            jitter=False,
+        )
+
+    assert result == "success"
+
+    assert len(caplog.records) == 2
+
+    assert caplog.records[0].levelno == logging.WARNING
+    assert caplog.records[1].levelno == logging.INFO
+
+    assert "Attempt 1/3 failed" in caplog.messages[0]
+    assert "ConnectionError" in caplog.messages[0]
+    assert "Retrying in 1.00 seconds" in caplog.messages[0]
+
+    assert "Operation succeeded after 2 attempts" in caplog.messages[1]
+
+
+def test_execute_with_retry_logs_exhaustion(caplog):
+    # TODO 1: Mock an operation that always raises
+    # ConnectionError.
+    operation = MagicMock(side_effect=ConnectionError("Persistent failure"))
+
+    # TODO 2: Mock time.sleep and capture logs
+    # at INFO level.
+    # TODO 3: Use pytest.raises and execute the
+    # operation with max_attempts=3.
+    # TODO 4: Verify that three log records exist:
+    # WARNING, WARNING, ERROR.
+    with (
+        patch("financial_research_copilot.generation.retry.time.sleep") as mock_sleep,
+        caplog.at_level(logging.INFO),
+    ):
+        with pytest.raises(ConnectionError):
+            execute_with_retry(
+                operation=operation,
+                retryable_exceptions=(ConnectionError,),
+                max_attempts=3,
+                jitter=False,
+            )
+    # TODO 4: Verify that three log records exist:
+    # WARNING, WARNING, ERROR.
+    assert len(caplog.records) == 3
+
+    assert caplog.records[0].levelno == logging.WARNING
+    assert caplog.records[1].levelno == logging.WARNING
+    assert caplog.records[2].levelno == logging.ERROR
+
+    # TODO 5: Verify the final message contains
+    assert "Retry budget exhausted after 3 attempts" in caplog.messages[2]
+    assert operation.call_count == 3
+    assert mock_sleep.call_count == 2
+
+
+def test_execute_with_retry_no_logs_on_immediate_success(caplog):
+    # TODO 1: Mock a successful operation.
+    operation = MagicMock(return_value="success")
+
+    # TODO 2: Capture logs at INFO level.
+    # TODO 3: Execute the operation.
+    with caplog.at_level(logging.INFO):
+        result = execute_with_retry(
+            operation=operation,
+            retryable_exceptions=(ConnectionError,),
+            max_attempts=3,
+            jitter=False,
+        )
+
+    # TODO 4: Verify the returned result.
+    assert result == "success"
+
+    # TODO 5: Verify no log records were emitted.
+    assert len(caplog.records) == 0
+    operation.assert_called_once()

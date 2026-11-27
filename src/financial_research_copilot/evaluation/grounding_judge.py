@@ -55,7 +55,9 @@ def evaluate_grounding(
             instructions=GROUNDING_JUDGE_INSTRUCTIONS,
             input=f"Context:\n{context}\n\nAnswer:\n{answer}",
             text_format=GroundingEvaluation,
-        )
+        ),
+        model=model,
+        operation_name="source_grounding",
     )
 
     if response.output_parsed is None:
