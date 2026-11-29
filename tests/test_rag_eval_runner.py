@@ -1,4 +1,7 @@
-from unittest.mock import patch
+import json
+import logging
+from dataclasses import asdict
+from unittest.mock import Mock, patch
 
 import pytest
 
@@ -6,11 +9,17 @@ from experiments.rag_eval_dataset import RAGEvalCase
 from experiments.rag_eval_runner import (
     RAGEvalResult,
     evaluate_case,
+    evaluate_cases,
     summarize_results,
 )
 from financial_research_copilot.evaluation.grounding import (
     ClaimEvaluation,
     GroundingEvaluation,
+)
+from financial_research_copilot.exceptions import (
+    LLMRequestError,
+    ResponseValidationError,
+    RetrievalError,
 )
 from financial_research_copilot.generation.citations import CitationSource
 from financial_research_copilot.generation.rag_pipeline import (
@@ -148,3 +157,187 @@ def test_evaluate_case():
         answer=mock_rag_response.result.answer,
         context=f"[Source 1]\n{source_text}",
     )
+
+
+@pytest.fixture
+def eval_cases() -> list[RAGEvalCase]:
+    return [
+        RAGEvalCase(
+            case_id=f"case-{i}",
+            question=f"Question {i}",
+            expected_source_topics=("revenue",),
+            should_abstain=False,
+        )
+        for i in range(1, 4)
+    ]
+
+
+@pytest.fixture
+def eval_results(eval_cases) -> list[RAGEvalResult]:
+    return [
+        RAGEvalResult(
+            case_id=case.case_id,
+            question=case.question,
+            answer="Apple revenue grew. [Source 1]",
+            citation_coverage=1.0,
+            citation_precision=1.0,
+            grounding_score=1.0,
+            citations_valid=True,
+            insufficient_evidence=False,
+            abstention_correct=True,
+        )
+        for case in eval_cases
+    ]
+
+
+def test_evaluate_cases_all_succeed(eval_cases, eval_results):
+    evaluate = Mock(side_effect=eval_results)
+
+    run = evaluate_cases(
+        cases=eval_cases,
+        evaluate=evaluate,
+    )
+
+    assert run.results == eval_results
+    assert run.failures == []
+    assert run.total_cases == 3
+    assert run.success_rate == 1.0
+    assert evaluate.call_count == 3
+
+
+def test_evaluate_cases_partial_success(
+    eval_cases,
+    eval_results,
+    caplog,
+):
+    evaluate = Mock(
+        side_effect=[
+            eval_results[0],
+            LLMRequestError("Connection failed"),
+            eval_results[2],
+        ]
+    )
+
+    with caplog.at_level(logging.WARNING):
+        run = evaluate_cases(
+            cases=eval_cases,
+            evaluate=evaluate,
+        )
+
+    assert run.results == [
+        eval_results[0],
+        eval_results[2],
+    ]
+
+    assert len(run.failures) == 1
+
+    failure = run.failures[0]
+
+    assert failure.case_id == "case-2"
+    assert failure.question == "Question 2"
+    assert failure.error_type == "LLMRequestError"
+    assert failure.error_message == "Connection failed"
+
+    assert run.total_cases == 3
+    assert run.success_rate == pytest.approx(2 / 3)
+    assert evaluate.call_count == 3
+
+    assert any(
+        "case_id=case-2" in message and "error_type=LLMRequestError" in message
+        for message in caplog.messages
+    )
+
+
+def test_evaluate_cases_all_fail(eval_cases):
+    evaluate = Mock(
+        side_effect=[
+            LLMRequestError("Connection failed"),
+            RetrievalError("No retrieved chunks"),
+            ResponseValidationError("Invalid citations"),
+        ]
+    )
+
+    run = evaluate_cases(
+        cases=eval_cases,
+        evaluate=evaluate,
+    )
+
+    assert run.results == []
+    assert len(run.failures) == 3
+    assert run.total_cases == 3
+    assert run.success_rate == 0.0
+
+    assert [failure.error_type for failure in run.failures] == [
+        "LLMRequestError",
+        "RetrievalError",
+        "ResponseValidationError",
+    ]
+
+    assert evaluate.call_count == 3
+
+
+def test_evaluate_cases_empty_dataset():
+    evaluate = Mock()
+
+    run = evaluate_cases(
+        cases=[],
+        evaluate=evaluate,
+    )
+
+    assert run.results == []
+    assert run.failures == []
+    assert run.total_cases == 0
+    assert run.success_rate == 0.0
+
+    evaluate.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        TypeError("Unexpected type"),
+        AttributeError("Missing attribute"),
+        ValueError("Unexpected value"),
+    ],
+)
+def test_evaluate_cases_propagates_unexpected_errors(
+    eval_cases,
+    eval_results,
+    error,
+):
+    evaluate = Mock(
+        side_effect=[
+            eval_results[0],
+            error,
+            eval_results[2],
+        ]
+    )
+
+    with pytest.raises(type(error)) as exc_info:
+        evaluate_cases(
+            cases=eval_cases,
+            evaluate=evaluate,
+        )
+
+    assert exc_info.value is error
+    assert evaluate.call_count == 2
+
+
+def test_evaluation_failure_is_json_serializable(eval_cases):
+    evaluate = Mock(side_effect=LLMRequestError("Connection failed"))
+
+    run = evaluate_cases(
+        cases=eval_cases[:1],
+        evaluate=evaluate,
+    )
+
+    serialized = json.dumps(asdict(run))
+    restored = json.loads(serialized)
+
+    assert restored["results"] == []
+    assert restored["failures"][0] == {
+        "case_id": "case-1",
+        "question": "Question 1",
+        "error_type": "LLMRequestError",
+        "error_message": "Connection failed",
+    }

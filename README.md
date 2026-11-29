@@ -1,3 +1,37 @@
+## Reliability and Observability
+
+The Financial Research Copilot implements several reliability mechanisms for LLM-powered financial research:
+
+- Configurable request timeouts and bounded retries.
+- Exponential backoff with jitter for transient API failures.
+- Non-retryable error detection, including authentication and insufficient quota errors.
+- Application-specific exception hierarchy and response validation.
+- Optional strict citation validation.
+- Structured logging for request latency, token usage, and estimated API costs.
+- Evaluation-level fault isolation for known application exceptions.
+- Separate reporting of execution reliability and answer quality.
+
+### Evaluation Results
+
+The latest evaluation was conducted on five financial research questions using Apple's cached 10-K filings and top-3 semantic retrieval.
+
+| Metric | Result |
+|---|---:|
+| Execution success rate | 100% |
+| Citation coverage | 80% |
+| Citation precision | 100% |
+| Grounding score | 96% |
+| Abstention accuracy | 100% |
+| Citation validity rate | 100% |
+
+These results represent a small evaluation dataset and should not be interpreted as general production performance.
+
+### Run Evaluation
+
+`uv run python -m experiments.rag_eval_runner`
+
+Evaluation reports are saved locally to `data/evaluation/rag_eval_reliability.json`, including successful results, failure records, model configuration, and aggregate metrics.
+
 ### Week 4 — Semantic Retrieval
 
 Implemented a semantic retrieval pipeline for SEC filings using Sentence Transformers (`all-MiniLM-L6-v2`), cosine similarity, top-K ranking, and a persistent vector store.

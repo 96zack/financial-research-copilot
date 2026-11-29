@@ -1,10 +1,46 @@
+import logging
 import os
+import time
+from collections.abc import Callable
+from typing import TypeVar
 
 from dotenv import load_dotenv
-from openai import OpenAI
+from openai import (
+    APIConnectionError,
+    APIError,
+    APITimeoutError,
+    InternalServerError,
+    OpenAI,
+    RateLimitError,
+)
 
+from financial_research_copilot.exceptions import (
+    LLMRequestError,
+    ResponseValidationError,
+)
+from financial_research_copilot.generation.retry import (
+    execute_with_retry,
+)
 from financial_research_copilot.models.rag_response import (
     StructuredFinancialAnswer,
+)
+from financial_research_copilot.observability.cost import (
+    ModelPricing,
+    load_model_pricing,
+)
+from financial_research_copilot.observability.metrics import (
+    build_llm_request_metrics,
+    log_llm_request_metrics,
+)
+
+T = TypeVar("T")
+logger = logging.getLogger(__name__)
+
+RETRYABLE_LLM_EXCEPTIONS = (
+    APIConnectionError,
+    APITimeoutError,
+    InternalServerError,
+    RateLimitError,
 )
 
 load_dotenv()
@@ -37,27 +73,42 @@ def generate_answer(question: str, context: str) -> str:
 
     # TODO 2: Read OPENAI_API_KEY
     # Raise ValueError if missing
-    api_key = os.getenv("OPENAI_API_KEY")
-    if not api_key:
-        raise ValueError("OPENAI_API_KEY is missing")
+    # api_key = os.getenv("OPENAI_API_KEY")
+    # if not api_key:
+    #     raise ValueError("OPENAI_API_KEY is missing")
 
     # TODO 3: Read OPENAI_MODEL
     # Default to "gpt-6-luna"
     model = os.getenv("OPENAI_MODEL", "gpt-6-luna")
 
     # TODO 4: Initialize OpenAI client
-    client = OpenAI(api_key=api_key)
+    # client = OpenAI(api_key=api_key)
+    client = create_openai_client()
 
     # TODO 5: Call client.responses.create()
     # Pass a grounding instruction and the question/context
-    response = client.responses.create(
+    # response = client.responses.create(
+    #     model=model,
+    #     instructions=GROUNDING_INSTRUCTIONS,
+    #     input=f"Context:\n{context}\n\nQuestion:\n{question}",
+    # )
+    response = execute_llm_request(
+        operation=lambda: client.responses.create(
+            model=model,
+            instructions=GROUNDING_INSTRUCTIONS,
+            input=f"Context:\n{context}\n\nQuestion:\n{question}",
+        ),
         model=model,
-        instructions=GROUNDING_INSTRUCTIONS,
-        input=f"Context:\n{context}\n\nQuestion:\n{question}",
+        operation_name="text_generation",
     )
 
     # TODO 6: Return response.output_text
-    return response.output_text
+    answer = response.output_text
+
+    if not answer.strip():
+        raise ResponseValidationError("Model returned an empty answer")
+
+    return answer
 
 
 def generate_structured_answer(
@@ -69,27 +120,163 @@ def generate_structured_answer(
     if not question.strip() or not context.strip():
         raise ValueError("Question and context cannot be empty")
 
-    api_key = os.getenv("OPENAI_API_KEY")
-    if not api_key:
-        raise ValueError("OPENAI_API_KEY is not set")
+    # api_key = os.getenv("OPENAI_API_KEY")
+    # if not api_key:
+    #     raise ValueError("OPENAI_API_KEY is not set")
+    client = create_openai_client()
 
-    model = os.getenv("OPENAI_MODEL", "gpt-5-mini")
-    client = OpenAI(api_key=api_key)
+    model = os.getenv("OPENAI_MODEL", "gpt-6-luna")
+    # client = OpenAI(api_key=api_key)
 
-    response = client.responses.parse(
-        model=model,
-        instructions=(
-            GROUNDING_INSTRUCTIONS
-            + "\nReturn a structured financial answer. "
-            + "Use source numbers from the provided excerpts. "
-            + "Set insufficient_evidence=True when the excerpts "
-            + "cannot adequately answer the question."
+    # response = client.responses.parse(
+    #     model=model,
+    #     instructions=(
+    #         GROUNDING_INSTRUCTIONS
+    #         + "\nReturn a structured financial answer. "
+    #         + "Use source numbers from the provided excerpts. "
+    #         + "Set insufficient_evidence=True when the excerpts "
+    #         + "cannot adequately answer the question."
+    #     ),
+    #     input=f"Context:\n{context}\n\nQuestion:\n{question}",
+    #     text_format=StructuredFinancialAnswer,
+    # )
+
+    response = execute_llm_request(
+        operation=lambda: client.responses.parse(
+            model=model,
+            instructions=(
+                GROUNDING_INSTRUCTIONS
+                + "\nReturn a structured financial answer. "
+                + "Use source numbers from the provided excerpts. "
+                + "Set insufficient_evidence=True when the excerpts "
+                + "cannot adequately answer the question."
+            ),
+            input=f"Context:\n{context}\n\nQuestion:\n{question}",
+            text_format=StructuredFinancialAnswer,
         ),
-        input=f"Context:\n{context}\n\nQuestion:\n{question}",
-        text_format=StructuredFinancialAnswer,
+        model=model,
+        operation_name="text_generation_structured",
     )
 
     if response.output_parsed is None:
-        raise ValueError("Model did not return a structured answer")
+        raise ResponseValidationError("Model did not return a structured answer")
+
+    if not response.output_parsed.answer.strip():
+        raise ResponseValidationError("Model returned an empty answer")
 
     return response.output_parsed
+
+
+def create_openai_client(
+    timeout: float = 30.0,
+) -> OpenAI:
+    """Create an OpenAI client with explicit reliability settings."""
+
+    # TODO 1: Validate that timeout is positive.
+    if timeout <= 0:
+        raise ValueError("timeout should be positive")
+
+    # TODO 2: Read OPENAI_API_KEY from the environment.
+    # TODO 3: Raise ValueError if the API key is missing.
+    api_key = os.getenv("OPENAI_API_KEY")
+    if not api_key:
+        raise ValueError("OPENAI_API_KEY is missing")
+
+    # TODO 4: Return an OpenAI client with:
+    #   api_key=...
+    #   timeout=...
+    #   max_retries=0
+
+    return OpenAI(api_key=api_key, timeout=timeout, max_retries=0)
+
+
+# def execute_llm_request(
+#     operation: Callable[[], T],
+#     max_attempts: int = 3,
+# ) -> T:
+#     """Execute an LLM request with a shared retry policy."""
+#
+#     start = time.perf_counter()
+#     try:
+#         return execute_with_retry(
+#             operation=operation,
+#             retryable_exceptions=RETRYABLE_LLM_EXCEPTIONS,
+#             max_attempts=max_attempts,
+#             base_delay=1.0,
+#             max_delay=10.0,
+#             jitter=True,
+#             should_retry=should_retry_llm_error,
+#         )
+#     finally:
+#         end = time.perf_counter()
+#         elapsed_seconds = end - start
+#         elapsed_ms = elapsed_seconds * 1000
+#         logger.info("LLM request finished in %.2f ms", elapsed_ms)
+
+
+def execute_llm_request(
+    operation: Callable[[], T],
+    max_attempts: int = 3,
+    *,
+    model: str = "unknown",
+    operation_name: str = "unknown",
+    pricing: ModelPricing | None = None,
+) -> T:
+    """Execute an LLM request with retry and telemetry."""
+
+    start = time.perf_counter()
+
+    response: T | None = None
+    success = False
+
+    try:
+        response = execute_with_retry(
+            operation=operation,
+            retryable_exceptions=RETRYABLE_LLM_EXCEPTIONS,
+            max_attempts=max_attempts,
+            base_delay=1.0,
+            max_delay=10.0,
+            jitter=True,
+            should_retry=should_retry_llm_error,
+        )
+        success = True
+        return response
+
+    except APIError as error:
+        raise LLMRequestError(f"LLM request failed ({type(error).__name__})") from error
+
+    finally:
+        elapsed_ms = (time.perf_counter() - start) * 1000
+
+        try:
+            if pricing is None:
+                try:
+                    pricing = load_model_pricing()
+                except ValueError:
+                    logger.warning("Invalid model pricing configuration")
+            llm_request_metrics = build_llm_request_metrics(
+                model=model,
+                operation=operation_name,
+                latency_ms=elapsed_ms,
+                success=success,
+                response=response,
+                pricing=pricing,
+            )
+
+            log_llm_request_metrics(llm_request_metrics)
+
+        except Exception as error:
+            logger.warning(
+                "Failed to record LLM telemetry (%s)",
+                type(error).__name__,
+            )
+
+
+def should_retry_llm_error(error: Exception) -> bool:
+    """Determine whether an LLM error should be retried."""
+
+    if isinstance(error, RateLimitError):
+        if error.code == "insufficient_quota":
+            return False
+
+    return isinstance(error, RETRYABLE_LLM_EXCEPTIONS)

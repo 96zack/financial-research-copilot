@@ -1,5 +1,7 @@
 import json
+import logging
 import os
+from collections.abc import Callable
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -18,15 +20,18 @@ from financial_research_copilot.evaluation.grounding import (
 from financial_research_copilot.evaluation.grounding_judge import (
     evaluate_grounding,
 )
+from financial_research_copilot.exceptions import CopilotError
 from financial_research_copilot.generation.rag_pipeline import (
     answer_question_structured,
     format_context,
 )
 from financial_research_copilot.models.chunk import DocumentChunk
+from financial_research_copilot.observability.logging_config import configure_logging
 from financial_research_copilot.retrieval.search import top_k_search
 from financial_research_copilot.retrieval.vector_store import VectorStore
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -42,6 +47,59 @@ class RAGEvalResult:
     citations_valid: bool
     insufficient_evidence: bool
     abstention_correct: bool
+
+
+@dataclass(frozen=True)
+class RAGEvalFailure:
+    case_id: str
+    question: str
+    error_type: str
+    error_message: str
+
+
+@dataclass(frozen=True)
+class RAGEvalRun:
+    results: list[RAGEvalResult]
+    failures: list[RAGEvalFailure]
+
+    @property
+    def total_cases(self) -> int:
+        return len(self.results) + len(self.failures)
+
+    @property
+    def success_rate(self) -> float:
+        if self.total_cases == 0:
+            return 0.0
+
+        return len(self.results) / self.total_cases
+
+
+def evaluate_cases(
+    cases: list[RAGEvalCase],
+    evaluate: Callable[[RAGEvalCase], RAGEvalResult],
+) -> RAGEvalRun:
+    results: list[RAGEvalResult] = []
+    failures: list[RAGEvalFailure] = []
+
+    for c in cases:
+        try:
+            result = evaluate(c)
+            results.append(result)
+        except CopilotError as error:
+            failure = RAGEvalFailure(
+                case_id=c.case_id,
+                question=c.question,
+                error_type=type(error).__name__,
+                error_message=str(error),
+            )
+            failures.append(failure)
+            logger.warning(
+                "Evaluation case failed | case_id=%s error_type=%s",
+                c.case_id,
+                type(error).__name__,
+            )
+
+    return RAGEvalRun(results=results, failures=failures)
 
 
 def summarize_results(results: list[RAGEvalResult]) -> dict[str, float]:
@@ -137,7 +195,7 @@ def evaluate_case(
 def run_evaluation(
     cases: list[RAGEvalCase],
     k: int = 3,
-) -> list[RAGEvalResult]:
+) -> RAGEvalRun:
     """Run RAG evaluation across multiple test cases."""
 
     project_root = Path(__file__).resolve().parents[1]
@@ -161,79 +219,105 @@ def run_evaluation(
         device="cpu",
     )
 
-    results = []
-
-    for case in cases:
-        print(f"Evaluating: {case.case_id}")
-
-        # 3. Embed the question
+    def evaluate_single_case(
+        case: RAGEvalCase,
+    ) -> RAGEvalResult:
         question_embedding = model.encode(
             case.question,
             show_progress_bar=False,
         )
-
-        # 4. Retrieve top-k document chunks
         retrieval_result = top_k_search(
             query_vector=question_embedding.tolist(),
             document_vectors=document_vectors,
             k=k,
         )
-
         retrieved_chunks = [chunks[index] for index, _ in retrieval_result]
 
-        # 5. Evaluate the case
-        evaluation = evaluate_case(case, retrieved_chunks)
+        return evaluate_case(case, retrieved_chunks)
 
-        # 6. Append the result
-        results.append(evaluation)
-
-    return results
+    return evaluate_cases(cases=cases, evaluate=evaluate_single_case)
 
 
 def save_evaluation_report(
-    results: list[RAGEvalResult],
+    run: RAGEvalRun,
     output_path: Path,
     k: int,
 ) -> None:
-    """Save evaluation results and configuration as JSON."""
+    """Save evaluation quality and execution reliability metrics."""
+
+    summary = summarize_results(run.results) if run.results else None
+
+    execution = {
+        "total_cases": run.total_cases,
+        "successful_cases": len(run.results),
+        "failed_cases": len(run.failures),
+        "success_rate": run.success_rate,
+    }
 
     report = {
         "timestamp": datetime.now(timezone.utc).isoformat(),
-        "configuration": {
+        "config": {
             "generation_model": os.getenv("OPENAI_MODEL", "gpt-5-mini"),
             "grounding_model": os.getenv("OPENAI_MODEL", "gpt-5-mini"),
-            "embedding_model": "sentence-transformers/all-MiniLM-L6-v2",
+            "embedding_model": ("sentence-transformers/all-MiniLM-L6-v2"),
             "top_k": k,
-            "num_cases": len(results),
         },
-        "summary": summarize_results(results),
-        "results": [asdict(result) for result in results],
+        "num_cases": run.total_cases,
+        "execution": execution,
+        "summary": summary,
+        "results": [asdict(result) for result in run.results],
+        "failures": [asdict(failure) for failure in run.failures],
     }
 
-    output_path.parent.mkdir(parents=True, exist_ok=True)
+    output_path.parent.mkdir(
+        parents=True,
+        exist_ok=True,
+    )
 
     with output_path.open("w", encoding="utf-8") as file:
-        json.dump(report, file, indent=2, ensure_ascii=False)
+        json.dump(
+            report,
+            file,
+            indent=2,
+            ensure_ascii=False,
+        )
 
 
 def main() -> None:
+    configure_logging("INFO")
+
     k = 3
+    run = run_evaluation(cases=EVAL_CASES, k=k)
 
-    results = run_evaluation(EVAL_CASES, k=k)
-    summary = summarize_results(results)
+    print("\nEvaluation Execution")
+    print("-" * 40)
+    print(f"Total cases:       {run.total_cases}")
+    print(f"Successful cases:  {len(run.results)}")
+    print(f"Failed cases:      {len(run.failures)}")
+    print(f"Success rate:      {run.success_rate:.2%}")
 
-    print("\n=== RAG Evaluation Summary ===")
+    print("\nEvaluation Quality")
+    print("-" * 40)
 
-    for metric, value in summary.items():
-        print(f"{metric}: {value:.2%}")
+    if run.results:
+        summary = summarize_results(run.results)
+
+        for name, value in summary.items():
+            print(f"{name:25s}: {value:.2%}")
+    else:
+        print("No successful evaluations.")
 
     project_root = Path(__file__).resolve().parents[1]
 
-    output_path = project_root / "data" / "evaluation" / "rag_eval_baseline.json"
+    output_path = project_root / "data" / "evaluation" / "rag_eval_reliability.json"
 
-    save_evaluation_report(results, output_path, k)
+    save_evaluation_report(
+        run=run,
+        output_path=output_path,
+        k=k,
+    )
 
-    print(f"\nReport saved to: {output_path}")
+    print(f"\nReport saved to:\n{output_path}")
 
 
 if __name__ == "__main__":
