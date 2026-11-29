@@ -5,6 +5,7 @@ from dotenv import load_dotenv
 from financial_research_copilot.evaluation.grounding import (
     GroundingEvaluation,
 )
+from financial_research_copilot.exceptions import ResponseValidationError
 from financial_research_copilot.generation.llm_client import (
     create_openai_client,
     execute_llm_request,
@@ -61,6 +62,6 @@ def evaluate_grounding(
     )
 
     if response.output_parsed is None:
-        raise ValueError("Judge did not return an evaluation")
+        raise ResponseValidationError("Judge did not return an evaluation")
 
     return response.output_parsed

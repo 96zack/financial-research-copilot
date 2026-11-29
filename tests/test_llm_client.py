@@ -6,6 +6,10 @@ import httpx
 import pytest
 from openai import APIConnectionError, AuthenticationError, RateLimitError
 
+from financial_research_copilot.exceptions import (
+    LLMRequestError,
+    ResponseValidationError,
+)
 from financial_research_copilot.generation.llm_client import (
     create_openai_client,
     execute_llm_request,
@@ -121,13 +125,13 @@ def test_generate_answer_does_not_retry_authentication_error():
         mock_create = mock_openai.return_value.responses.create
         mock_create.side_effect = error
 
-        with pytest.raises(AuthenticationError) as exc_info:
+        with pytest.raises(LLMRequestError) as exc_info:
             generate_answer(
                 question="What is Apple's revenue?",
                 context="Apple reported revenue growth.",
             )
 
-    assert exc_info.value is error
+    assert exc_info.value.__cause__ is error
     mock_create.assert_called_once()
     mock_sleep.assert_not_called()
     mock_openai.assert_called_once()
@@ -149,13 +153,13 @@ def test_generate_answer_exhausts_retry_budget():
         mock_create = mock_openai.return_value.responses.create
         mock_create.side_effect = error
 
-        with pytest.raises(APIConnectionError) as exc_info:
+        with pytest.raises(LLMRequestError) as exc_info:
             generate_answer(
                 question="What is Apple's revenue?",
                 context="Apple reported revenue growth.",
             )
 
-    assert exc_info.value is error
+    assert exc_info.value.__cause__ is error
     assert mock_create.call_count == 3
     assert mock_sleep.call_count == 2
     mock_openai.assert_called_once()
@@ -186,13 +190,13 @@ def test_structured_answer_does_not_retry_insufficient_quota():
         mock_parse = mock_openai.return_value.responses.parse
         mock_parse.side_effect = error
 
-        with pytest.raises(RateLimitError) as exc_info:
+        with pytest.raises(LLMRequestError) as exc_info:
             generate_structured_answer(
                 question="What is Apple's revenue?",
                 context="Apple reported revenue growth.",
             )
 
-    assert exc_info.value is error
+    assert exc_info.value.__cause__ is error
     mock_parse.assert_called_once()
     mock_sleep.assert_not_called()
 
@@ -375,3 +379,149 @@ def test_execute_llm_request_preserves_original_error(caplog):
     operation.assert_called_once()
 
     assert "Failed to record LLM telemetry (RuntimeError)" in caplog.messages
+
+
+def test_execute_llm_request_translates_connection_error():
+    original_error = APIConnectionError(
+        request=httpx.Request("POST", "https://api.openai.com/v1/responses")
+    )
+
+    operation = MagicMock(side_effect=original_error)
+
+    with patch("financial_research_copilot.generation.retry.time.sleep") as mock_sleep:
+        with pytest.raises(
+            LLMRequestError,
+            match=r"LLM request failed \(APIConnectionError\)",
+        ) as exc_info:
+            execute_llm_request(operation=operation)
+
+    assert operation.call_count == 3
+    assert mock_sleep.call_count == 2
+    assert exc_info.value.__cause__ is original_error
+
+
+def test_execute_llm_request_translates_authentication_error():
+    original_error = AuthenticationError(
+        message="Invalid credentials",
+        response=httpx.Response(
+            status_code=401,
+            request=httpx.Request("POST", "https://api.openai.com/v1/responses"),
+        ),
+        body=None,
+    )
+
+    operation = MagicMock(side_effect=original_error)
+
+    with patch("financial_research_copilot.generation.retry.time.sleep") as mock_sleep:
+        with pytest.raises(
+            LLMRequestError,
+            match="AuthenticationError",
+        ) as exc_info:
+            execute_llm_request(operation=operation)
+
+    operation.assert_called_once()
+    mock_sleep.assert_not_called()
+
+    assert exc_info.value.__cause__ is original_error
+    assert "Invalid credentials" not in str(exc_info.value)
+
+
+def test_execute_llm_request_preserves_programming_error():
+    original_error = TypeError("Unexpected argument")
+    operation = MagicMock(side_effect=original_error)
+
+    with pytest.raises(TypeError) as exc_info:
+        execute_llm_request(operation=operation)
+
+    assert exc_info.value is original_error
+    operation.assert_called_once()
+
+
+def test_execute_llm_request_logs_translated_failure(caplog):
+    original_error = APIConnectionError(
+        request=httpx.Request("POST", "https://api.openai.com/v1/responses")
+    )
+
+    operation = MagicMock(side_effect=original_error)
+
+    with caplog.at_level(logging.WARNING):
+        with pytest.raises(LLMRequestError):
+            execute_llm_request(
+                operation=operation,
+                max_attempts=1,
+                model="example-model",
+                operation_name="structured_generation",
+            )
+
+    assert any(
+        "model=example-model" in message
+        and "operation=structured_generation" in message
+        and "success=False" in message
+        and "estimated_cost_usd=unknown" in message
+        for message in caplog.messages
+    )
+
+
+@pytest.mark.parametrize("answer", ["", "   ", "\t\n"])
+def test_generate_answer_rejects_empty_output(answer):
+    with patch(
+        "financial_research_copilot.generation.llm_client.create_openai_client"
+    ) as mock_client:
+        mock_create = mock_client.return_value.responses.create
+        mock_create.return_value.output_text = answer
+
+        with pytest.raises(
+            ResponseValidationError,
+            match="Model returned an empty answer",
+        ):
+            generate_answer(
+                question="What is Apple's revenue?",
+                context="Apple reported revenue growth.",
+            )
+
+    mock_create.assert_called_once()
+
+
+def test_generate_structured_answer_rejects_missing_output():
+    with patch(
+        "financial_research_copilot.generation.llm_client.create_openai_client"
+    ) as mock_client:
+        mock_parse = mock_client.return_value.responses.parse
+        mock_parse.return_value.output_parsed = None
+
+        with pytest.raises(
+            ResponseValidationError,
+            match="Model did not return a structured answer",
+        ):
+            generate_structured_answer(
+                question="What is Apple's revenue?",
+                context="Apple reported revenue growth.",
+            )
+
+    mock_parse.assert_called_once()
+
+
+@pytest.mark.parametrize("answer", ["", "   ", "\t\n"])
+def test_generate_structured_answer_rejects_empty_answer(answer):
+    parsed_answer = StructuredFinancialAnswer(
+        answer=answer,
+        cited_sources=[],
+        insufficient_evidence=False,
+    )
+
+    with patch(
+        "financial_research_copilot.generation.llm_client.create_openai_client"
+    ) as mock_client:
+        mock_parse = mock_client.return_value.responses.parse
+        mock_parse.return_value.output_parsed = parsed_answer
+
+        with pytest.raises(
+            ResponseValidationError,
+            match="Model returned an empty answer",
+        ):
+            generate_structured_answer(
+                question="What is Apple's revenue?",
+                context="Apple reported revenue growth.",
+            )
+
+    mock_parse.assert_called_once()

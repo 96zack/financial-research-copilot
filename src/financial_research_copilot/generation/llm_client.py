@@ -7,12 +7,17 @@ from typing import TypeVar
 from dotenv import load_dotenv
 from openai import (
     APIConnectionError,
+    APIError,
     APITimeoutError,
     InternalServerError,
     OpenAI,
     RateLimitError,
 )
 
+from financial_research_copilot.exceptions import (
+    LLMRequestError,
+    ResponseValidationError,
+)
 from financial_research_copilot.generation.retry import (
     execute_with_retry,
 )
@@ -98,7 +103,12 @@ def generate_answer(question: str, context: str) -> str:
     )
 
     # TODO 6: Return response.output_text
-    return response.output_text
+    answer = response.output_text
+
+    if not answer.strip():
+        raise ResponseValidationError("Model returned an empty answer")
+
+    return answer
 
 
 def generate_structured_answer(
@@ -115,7 +125,7 @@ def generate_structured_answer(
     #     raise ValueError("OPENAI_API_KEY is not set")
     client = create_openai_client()
 
-    model = os.getenv("OPENAI_MODEL", "gpt-5-mini")
+    model = os.getenv("OPENAI_MODEL", "gpt-6-luna")
     # client = OpenAI(api_key=api_key)
 
     # response = client.responses.parse(
@@ -149,7 +159,10 @@ def generate_structured_answer(
     )
 
     if response.output_parsed is None:
-        raise ValueError("Model did not return a structured answer")
+        raise ResponseValidationError("Model did not return a structured answer")
+
+    if not response.output_parsed.answer.strip():
+        raise ResponseValidationError("Model returned an empty answer")
 
     return response.output_parsed
 
@@ -213,9 +226,6 @@ def execute_llm_request(
 
     start = time.perf_counter()
 
-    # TODO 1:
-    # Initialize response to None.
-    # Initialize success to False.
     response: T | None = None
     success = False
 
@@ -229,12 +239,11 @@ def execute_llm_request(
             jitter=True,
             should_retry=should_retry_llm_error,
         )
-
-        # TODO 2:
-        # Mark success as True.
-        # Return response.
         success = True
         return response
+
+    except APIError as error:
+        raise LLMRequestError(f"LLM request failed ({type(error).__name__})") from error
 
     finally:
         elapsed_ms = (time.perf_counter() - start) * 1000

@@ -1,6 +1,11 @@
 import re
 from dataclasses import dataclass
 
+from financial_research_copilot.exceptions import (
+    InvalidInputError,
+    ResponseValidationError,
+    RetrievalError,
+)
 from financial_research_copilot.generation.citations import (
     CitationSource,
     build_citation_sources,
@@ -28,6 +33,18 @@ class StructuredRAGResponse:
     citations_valid: bool
 
 
+def validate_rag_inputs(
+    question: str,
+    retrieved_chunks: list[str] | list[DocumentChunk],
+) -> None:
+    """Validate inputs before executing the RAG pipeline."""
+    if not question.strip():
+        raise InvalidInputError("Question cannot be empty")
+
+    if not retrieved_chunks:
+        raise RetrievalError("Retrieved chunks cannot be empty")
+
+
 def format_context(chunks: list[str]) -> str:
     """Format retrieved passages into numbered evidence blocks."""
     formatted_chunks = []
@@ -43,8 +60,7 @@ def answer_question(
     """Generate an answer using retrieved SEC filing passages."""
 
     # TODO 1: Validate retrieved_chunks is not empty
-    if not retrieved_chunks:
-        raise ValueError("retrieved_chunks cannot be empty")
+    validate_rag_inputs(question, retrieved_chunks)
 
     # TODO 2: Call format_context(retrieved_chunks)
     formatted_context = format_context(retrieved_chunks)
@@ -63,8 +79,7 @@ def answer_question_with_citations(
     """Generate an answer with source references."""
 
     # TODO 1: Validate that retrieved_chunks is not empty
-    if not retrieved_chunks:
-        raise ValueError("retrieved_chunks cannot be empty")
+    validate_rag_inputs(question, retrieved_chunks)
     # TODO 2: Build numbered citation sources
     citation_sources = build_citation_sources(retrieved_chunks)
 
@@ -86,12 +101,13 @@ def answer_question_with_citations(
 def answer_question_structured(
     question: str,
     retrieved_chunks: list[DocumentChunk],
+    *,
+    strict_citations: bool = False,
 ) -> StructuredRAGResponse:
     """Generate a structured, citation-validated RAG answer."""
 
     # TODO 1: Reject empty retrieved_chunks
-    if not retrieved_chunks:
-        raise ValueError("retrieved_chunks cannot be empty")
+    validate_rag_inputs(question, retrieved_chunks)
     # TODO 2: Build CitationSource objects
     citation_sources = build_citation_sources(retrieved_chunks)
 
@@ -116,6 +132,9 @@ def answer_question_structured(
         and inline_numbers.issubset(available_numbers)
         and listed_numbers == inline_numbers
     )
+
+    if strict_citations and not citations_valid:
+        raise ResponseValidationError("Model returned invalid citations")
 
     # TODO 6: Return StructuredRAGResponse
     return StructuredRAGResponse(
