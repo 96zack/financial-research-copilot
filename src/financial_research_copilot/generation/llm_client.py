@@ -13,8 +13,10 @@ from openai import (
     OpenAI,
     RateLimitError,
 )
+from openai.types.responses import Response
 
 from financial_research_copilot.exceptions import (
+    InvalidInputError,
     LLMRequestError,
     ResponseValidationError,
 )
@@ -31,6 +33,9 @@ from financial_research_copilot.observability.cost import (
 from financial_research_copilot.observability.metrics import (
     build_llm_request_metrics,
     log_llm_request_metrics,
+)
+from financial_research_copilot.tools.registry import (
+    get_tool_schemas,
 )
 
 T = TypeVar("T")
@@ -61,6 +66,13 @@ Place citations immediately after the specific claims they support.
 Do not group citations at the end of a paragraph unless every cited source supports the entire paragraph.
 Prefer one citation per sentence when possible.
 """
+
+TOOL_CALLING_INSTRUCTIONS = (
+    "You are a financial research assistant. "
+    "Use available tools when appropriate. "
+    "Use the calculator tool for percentage change calculations. "
+    "Do not fabricate tool results or financial data."
+)
 
 
 def generate_answer(question: str, context: str) -> str:
@@ -280,3 +292,28 @@ def should_retry_llm_error(error: Exception) -> bool:
             return False
 
     return isinstance(error, RETRYABLE_LLM_EXCEPTIONS)
+
+
+def generate_tool_response(question: str) -> Response:
+    """Generate an LLM response with tool calling enabled."""
+
+    if not question.strip():
+        raise InvalidInputError("invalid questions")
+
+    client = create_openai_client()
+
+    model = os.getenv("OPENAI_MODEL", "gpt-6-luna")
+
+    response = execute_llm_request(
+        operation=lambda: client.responses.create(
+            model=model,
+            instructions=TOOL_CALLING_INSTRUCTIONS,
+            input=f"Question:\n{question}",
+            tools=get_tool_schemas(),
+            tool_choice="auto",
+        ),
+        model=model,
+        operation_name="tool_generation",
+    )
+
+    return response
