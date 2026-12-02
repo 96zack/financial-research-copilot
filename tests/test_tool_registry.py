@@ -100,3 +100,27 @@ def test_schema_matches_handler_signature():
         schema_parameters = set(tool.schema["parameters"]["properties"])
 
         assert handler_parameters == schema_parameters
+
+
+def test_all_three_tools_registered():
+    assert set(TOOL_REGISTRY) == {
+        "calculate_percentage_change",
+        "search_filings",
+        "get_latest_filing",
+    }
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "calculate_percentage_change",
+        "search_filings",
+        "get_latest_filing",
+    ],
+)
+def test_registered_tool_is_callable(name):
+    tool = get_tool(name)
+
+    assert callable(tool.handler)
+    assert tool.name == tool.schema["name"]
+    assert tool.schema["strict"] is True
