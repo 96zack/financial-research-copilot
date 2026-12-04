@@ -11,12 +11,16 @@ from financial_research_copilot.exceptions import (
 from financial_research_copilot.models.chunk import DocumentChunk
 from financial_research_copilot.retrieval.search import top_k_search
 from financial_research_copilot.retrieval.vector_store import VectorStore
+from financial_research_copilot.tools.context_budget import (
+    apply_context_budget,
+)
 
 EMBEDDING_MODEL = "sentence-transformers/all-MiniLM-L6-v2"
 
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
 
 VECTOR_STORE_DIR = PROJECT_ROOT / "data" / "vector_store" / "apple_10k"
+MAX_CONTEXT_CHARS = 4000
 
 
 @lru_cache(maxsize=1)
@@ -78,4 +82,4 @@ def search_filings(
             }
         )
 
-    return results
+    return apply_context_budget(results, max_chars=MAX_CONTEXT_CHARS)
