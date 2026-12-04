@@ -34,8 +34,14 @@ from financial_research_copilot.observability.metrics import (
     build_llm_request_metrics,
     log_llm_request_metrics,
 )
+from financial_research_copilot.tools.executor import (
+    ToolExecutionResult,
+)
 from financial_research_copilot.tools.registry import (
     get_tool_schemas,
+)
+from financial_research_copilot.tools.serialization import (
+    serialize_tool_results,
 )
 
 T = TypeVar("T")
@@ -320,4 +326,36 @@ def generate_tool_response(question: str) -> Response:
         operation_name="tool_generation",
     )
 
+    return response
+
+
+def continue_tool_response(
+    previous_response_id: str,
+    results: list[ToolExecutionResult],
+) -> Response:
+    """Continue an LLM response using completed tool results."""
+
+    if not previous_response_id.strip():
+        raise InvalidInputError("previous response id blank")
+    if not results:
+        raise InvalidInputError("results empty")
+
+    serialized_results = serialize_tool_results(results)
+
+    client = create_openai_client()
+
+    model = os.getenv("OPENAI_MODEL", "gpt-6-luna")
+
+    response = execute_llm_request(
+        operation=lambda: client.responses.create(
+            model=model,
+            instructions=TOOL_CALLING_INSTRUCTIONS,
+            previous_response_id=previous_response_id,
+            input=serialized_results,
+            tools=get_tool_schemas(),
+            tool_choice="auto",
+        ),
+        model=model,
+        operation_name="tool_continuation",
+    )
     return response
