@@ -29,7 +29,6 @@ def get_latest_filing(submissions: dict, form_type: str) -> dict:
     latest_date_index = None
 
     for index, form in enumerate(forms):
-        # TODO: Check whether form matches form_type.
         if form == form_type:
             file_date = date.fromisoformat(recent["filingDate"][index])
 
@@ -40,7 +39,6 @@ def get_latest_filing(submissions: dict, form_type: str) -> dict:
     if latest_date_index is None:
         raise ValueError(f"No {form_type} filing found")
 
-    # TODO: Extract the filing's other fields using index.
     result = {
         "form": recent["form"][latest_date_index],
         "filing_date": recent["filingDate"][latest_date_index],
