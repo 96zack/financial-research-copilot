@@ -3,6 +3,7 @@ from fastapi import FastAPI
 from financial_research_copilot.api.schemas import (
     AskRequest,
     AskResponse,
+    HealthResponse,
 )
 
 app = FastAPI(
@@ -11,9 +12,10 @@ app = FastAPI(
 )
 
 
-@app.get("/health")
-def health_check():
-    return {"status": "ok"}
+@app.get("/health", response_model=HealthResponse)
+def health_check() -> HealthResponse:
+    """Check whether the application is running."""
+    return HealthResponse()
 
 
 @app.post("/ask", response_model=AskResponse)
