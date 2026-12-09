@@ -7,6 +7,11 @@ class AskRequest(BaseModel):
     question: str = Field(min_length=1)
 
 
+class ErrorResponse(BaseModel):
+    error_code: str
+    message: str
+
+
 class AskResponse(BaseModel):
     answer: str
     sources: list[str]

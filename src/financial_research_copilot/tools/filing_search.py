@@ -49,6 +49,28 @@ def search_filings(
 ) -> list[dict[str, Any]]:
     """Search indexed SEC filings for relevant excerpts."""
 
+    retrieved_chunks = retrieve_chunks(query, k)
+    results: list[dict[str, Any]] = []
+    for chunk, score in retrieved_chunks:
+        results.append(
+            {
+                "chunk_id": chunk.chunk_id,
+                "text": chunk.text,
+                "score": float(score),
+                "company_name": chunk.metadata.company_name,
+                "form": chunk.metadata.form,
+                "filing_date": chunk.metadata.filing_date,
+                "source_url": chunk.metadata.source_url,
+            }
+        )
+
+    return apply_context_budget(results, max_chars=MAX_CONTEXT_CHARS)
+
+
+def retrieve_chunks(
+    query: str,
+    k: int = 3,
+) -> list[tuple[DocumentChunk, float]]:
     if not query.strip():
         raise InvalidInputError("empty query")
     if not 1 <= k <= 10:
@@ -66,20 +88,10 @@ def search_filings(
         document_vectors=embeddings,
         k=k,
     )
-    results: list[dict[str, Any]] = []
+
+    results: list[tuple[DocumentChunk, float]] = []
     for index, score in retrieval_results:
         chunk = chunks[index]
+        results.append((chunk, score))
 
-        results.append(
-            {
-                "chunk_id": chunk.chunk_id,
-                "text": chunk.text,
-                "score": float(score),
-                "company_name": chunk.metadata.company_name,
-                "form": chunk.metadata.form,
-                "filing_date": chunk.metadata.filing_date,
-                "source_url": chunk.metadata.source_url,
-            }
-        )
-
-    return apply_context_budget(results, max_chars=MAX_CONTEXT_CHARS)
+    return results
