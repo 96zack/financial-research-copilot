@@ -594,6 +594,7 @@ def test_public_api_routes(client):
 
     assert set(schema["paths"]) == {
         "/health",
+        "/ready",
         "/v1/rag",
         "/v1/agent",
     }

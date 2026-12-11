@@ -2,16 +2,20 @@ FROM python:3.11-slim
 
 RUN pip install --no-cache-dir uv
 
+ENV UV_LINK_MODE=copy
+
 WORKDIR /app
 
 COPY pyproject.toml uv.lock ./
 
-RUN uv sync --locked --no-dev --no-install-project
+RUN --mount=type=cache,target=/root/.cache/uv \
+    uv sync --locked --no-dev --no-install-project
 
 COPY README.md ./
 COPY src/ ./src/
 
-RUN uv sync --locked --no-dev
+RUN --mount=type=cache,target=/root/.cache/uv \
+    uv sync --locked --no-dev
 
 EXPOSE 8000
 

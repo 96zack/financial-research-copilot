@@ -96,10 +96,9 @@ def test_invalid_search_inputs(
 
 
 def test_missing_manifest(monkeypatch, tmp_path):
-    monkeypatch.setattr(
-        filing_search,
+    monkeypatch.setenv(
         "VECTOR_STORE_DIR",
-        tmp_path,
+        str(tmp_path),
     )
 
     with pytest.raises(RetrievalError):
@@ -122,10 +121,9 @@ def test_search_resources_are_cached(
     store_factory = Mock(return_value=store)
     model_factory = Mock()
 
-    monkeypatch.setattr(
-        filing_search,
+    monkeypatch.setenv(
         "VECTOR_STORE_DIR",
-        tmp_path,
+        str(tmp_path),
     )
     monkeypatch.setattr(
         filing_search,

@@ -66,3 +66,9 @@ class AgentResponse(BaseModel):
 
 class HealthResponse(BaseModel):
     status: Literal["ok"] = Field(default="ok")
+
+
+class ReadinessResponse(BaseModel):
+    status: Literal["ready", "not_ready"]
+    vector_store: bool
+    llm_configured: bool

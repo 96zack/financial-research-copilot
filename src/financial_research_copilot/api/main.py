@@ -1,4 +1,4 @@
-from fastapi import FastAPI
+from fastapi import FastAPI, Response
 
 from financial_research_copilot.api.error_handlers import (
     handle_copilot_error,
@@ -9,6 +9,7 @@ from financial_research_copilot.api.schemas import (
     HealthResponse,
     RAGRequest,
     RAGResponse,
+    ReadinessResponse,
 )
 from financial_research_copilot.exceptions import CopilotError
 from financial_research_copilot.services.agent_service import (
@@ -16,6 +17,10 @@ from financial_research_copilot.services.agent_service import (
 )
 from financial_research_copilot.services.rag_service import (
     run_rag_service,
+)
+from financial_research_copilot.services.readiness_service import (
+    check_llm_configuration,
+    check_vector_store,
 )
 
 app = FastAPI(
@@ -32,6 +37,22 @@ app.add_exception_handler(
 def health_check() -> HealthResponse:
     """Check whether the application is running."""
     return HealthResponse()
+
+
+@app.get("/ready", response_model=ReadinessResponse)
+def ready(response: Response) -> ReadinessResponse:
+    vector_store = check_vector_store()
+    llm_configured = check_llm_configuration()
+
+    is_ready = vector_store and llm_configured
+
+    response.status_code = 200 if is_ready else 503
+
+    return ReadinessResponse(
+        status="ready" if is_ready else "not_ready",
+        vector_store=vector_store,
+        llm_configured=llm_configured,
+    )
 
 
 @app.post("/v1/rag", response_model=RAGResponse)

@@ -1,3 +1,4 @@
+import os
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
@@ -19,8 +20,16 @@ EMBEDDING_MODEL = "sentence-transformers/all-MiniLM-L6-v2"
 
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
 
-VECTOR_STORE_DIR = PROJECT_ROOT / "data" / "vector_store" / "apple_10k"
+DEFAULT_VECTOR_STORE_DIR = PROJECT_ROOT / "data" / "vector_store" / "apple_10k"
 MAX_CONTEXT_CHARS = 4000
+
+
+def get_vector_store_dir() -> Path:
+    var = os.getenv("VECTOR_STORE_DIR", default="")
+    stripped_result = var.strip()
+    if not stripped_result:
+        return DEFAULT_VECTOR_STORE_DIR
+    return Path(stripped_result)
 
 
 @lru_cache(maxsize=1)
@@ -31,7 +40,7 @@ def load_search_resources() -> tuple[
 ]:
     """Load and cache resources required for filing search."""
 
-    store = VectorStore(str(VECTOR_STORE_DIR))
+    store = VectorStore(str(get_vector_store_dir()))
 
     if not (Path(store.directory) / "manifest.json").exists():
         raise RetrievalError(f"Vector store manifest not found: {store.directory}")
