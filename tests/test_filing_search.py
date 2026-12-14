@@ -96,10 +96,9 @@ def test_invalid_search_inputs(
 
 
 def test_missing_manifest(monkeypatch, tmp_path):
-    monkeypatch.setattr(
-        filing_search,
+    monkeypatch.setenv(
         "VECTOR_STORE_DIR",
-        tmp_path,
+        str(tmp_path),
     )
 
     with pytest.raises(RetrievalError):
@@ -122,10 +121,9 @@ def test_search_resources_are_cached(
     store_factory = Mock(return_value=store)
     model_factory = Mock()
 
-    monkeypatch.setattr(
-        filing_search,
+    monkeypatch.setenv(
         "VECTOR_STORE_DIR",
-        tmp_path,
+        str(tmp_path),
     )
     monkeypatch.setattr(
         filing_search,
@@ -150,3 +148,143 @@ def test_search_resources_are_cached(
         filing_search.EMBEDDING_MODEL,
         device="cpu",
     )
+
+
+def test_retrieve_chunks_preserves_ranking(monkeypatch):
+    chunks = [
+        make_chunk("chunk-001", "First document"),
+        make_chunk("chunk-002", "Second document"),
+        make_chunk("chunk-003", "Third document"),
+    ]
+
+    embeddings = [
+        [1.0, 0.0],
+        [0.0, 1.0],
+        [0.5, 0.5],
+    ]
+
+    model = Mock()
+    model.encode.return_value.tolist.return_value = [0.0, 1.0]
+
+    monkeypatch.setattr(
+        filing_search,
+        "load_search_resources",
+        lambda: (model, embeddings, chunks),
+    )
+
+    search = Mock(return_value=[(1, 0.95), (2, 0.80)])
+
+    monkeypatch.setattr(
+        filing_search,
+        "top_k_search",
+        search,
+    )
+
+    results = filing_search.retrieve_chunks("Apple revenue", k=2)
+
+    assert results == [
+        (chunks[1], 0.95),
+        (chunks[2], 0.80),
+    ]
+
+    assert results[0][0] is chunks[1]
+    assert results[1][0] is chunks[2]
+
+    model.encode.assert_called_once_with(
+        "Apple revenue",
+        show_progress_bar=False,
+    )
+
+    search.assert_called_once_with(
+        query_vector=[0.0, 1.0],
+        document_vectors=embeddings,
+        k=2,
+    )
+
+
+@pytest.mark.parametrize(
+    "query,k",
+    [
+        ("", 3),
+        ("   ", 3),
+        ("Apple revenue", 0),
+        ("Apple revenue", 11),
+    ],
+)
+def test_retrieve_chunks_rejects_invalid_inputs(
+    monkeypatch,
+    query,
+    k,
+):
+    loader = Mock()
+
+    monkeypatch.setattr(
+        filing_search,
+        "load_search_resources",
+        loader,
+    )
+
+    with pytest.raises(InvalidInputError):
+        filing_search.retrieve_chunks(query, k)
+
+    loader.assert_not_called()
+
+
+def test_search_filings_delegates_to_retrieval(monkeypatch):
+    chunk = make_chunk("chunk-001", "Apple revenue increased.")
+
+    retrieve = Mock(return_value=[(chunk, 0.95)])
+
+    monkeypatch.setattr(
+        filing_search,
+        "retrieve_chunks",
+        retrieve,
+    )
+
+    results = filing_search.search_filings("Apple revenue", k=2)
+
+    retrieve.assert_called_once_with("Apple revenue", 2)
+
+    assert results == [
+        {
+            "chunk_id": chunk.chunk_id,
+            "text": chunk.text,
+            "score": 0.95,
+            "company_name": chunk.metadata.company_name,
+            "form": chunk.metadata.form,
+            "filing_date": chunk.metadata.filing_date,
+            "source_url": chunk.metadata.source_url,
+        }
+    ]
+
+
+def test_search_filings_preserves_empty_results(monkeypatch):
+    monkeypatch.setattr(
+        filing_search,
+        "retrieve_chunks",
+        Mock(return_value=[]),
+    )
+
+    assert filing_search.search_filings("Apple revenue") == []
+
+
+def test_search_filings_budget_does_not_modify_chunks(monkeypatch):
+    original_text = "a" * 100
+    chunk = make_chunk("chunk-001", original_text)
+
+    monkeypatch.setattr(
+        filing_search,
+        "retrieve_chunks",
+        Mock(return_value=[(chunk, 0.95)]),
+    )
+
+    monkeypatch.setattr(
+        filing_search,
+        "MAX_CONTEXT_CHARS",
+        20,
+    )
+
+    results = filing_search.search_filings("Apple revenue")
+
+    assert results[0]["text"] == "a" * 20
+    assert chunk.text == original_text

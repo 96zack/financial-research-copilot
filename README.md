@@ -1,199 +1,313 @@
-## Financial Research Agent
+# Financial Research Copilot
 
-The Financial Research Agent extends the retrieval-augmented generation pipeline with LLM-driven tool selection and multi-step execution.
+An AI-powered financial research assistant that analyzes SEC
+filings, retrieves relevant financial evidence, and answers
+investment research questions through retrieval-augmented
+generation (RAG) and multi-step agent execution.
 
-### Supported Tools
+The project combines financial domain knowledge, LLM
+orchestration, semantic retrieval, evaluation frameworks,
+and backend engineering to build a deployable financial
+research system.
+
+**Current release:** v0.1.2 — Cloud-validated development release
+
+## Key Features
+
+- **SEC Filing Ingestion:** Retrieved and processed SEC filings
+  into structured, searchable document chunks.
+- **Semantic Retrieval:** Implemented embedding-based retrieval
+  using Sentence Transformers and a persistent vector store.
+- **Retrieval-Augmented Generation:** Generated evidence-grounded
+  financial answers with structured citations and abstention.
+- **Financial Research Agent:** Enabled LLM-driven tool selection,
+  multi-step reasoning, and deterministic financial calculations.
+- **MCP Integration:** Exposed reusable financial research tools
+  through a standardized Model Context Protocol interface.
+- **Evaluation:** Developed retrieval, RAG, and agent evaluation
+  frameworks to measure quality and execution reliability.
+- **Cloud Deployment:** Containerized and deployed the application
+  to AWS EC2 with authentication, concurrency safeguards,
+  and health monitoring.
+
+## Architecture
+
+```mermaid
+flowchart TD
+    U[User / API Client] --> API[FastAPI]
+    API --> AUTH[Authentication]
+    AUTH --> LIMIT[Concurrency Control]
+
+    LIMIT --> RAG[RAG Service]
+    LIMIT --> AGENT[Agent Service]
+
+    RAG --> SEARCH[Semantic Retrieval]
+    RAG --> LLM[OpenAI API]
+
+    AGENT --> LLM
+    AGENT --> REG[Internal Tool Registry]
+
+    MCP[MCP Client] --> SERVER[MCP Server]
+    SERVER --> TOOLS[Shared Financial Tools]
+    REG --> TOOLS
+
+    TOOLS --> SEARCH
+    TOOLS --> SEC[SEC EDGAR]
+    TOOLS --> CALC[Financial Calculator]
+
+    SEARCH --> EMB[Embedding Model]
+    SEARCH --> VS[Persistent Vector Store]
+```
+
+The RAG pipeline, research agent, and MCP server share
+financial research components while providing separate
+execution interfaces.
+
+The agent currently uses an internal tool registry.
+MCP-based agent orchestration is planned.
+## Documentation
+
+| Document | Description |
+|---|---|
+| [Architecture](docs/architecture.md) | System design, execution flows, and engineering trade-offs |
+| [Deployment](docs/deployment.md) | Local and AWS deployment, security, monitoring, and rollback |
+| [Evaluation](docs/evaluation.md) | Research quality, experimental results, and performance analysis |
+| [MCP Integration](docs/mcp.md) | Tool interoperability, persistent sessions, and integration design |
+| [Development Log](docs/development_log.md) | Engineering milestones and lessons learned |
+## Technology Stack
+
+| Layer | Technology |
+|---|---|
+| Language | Python 3.11+ |
+| API | FastAPI, Pydantic |
+| LLM | OpenAI Responses API |
+| Embeddings | Sentence Transformers, all-MiniLM-L6-v2 |
+| Retrieval | NumPy, cosine similarity, top-K ranking |
+| Agent | LLM tool calling, custom orchestration |
+| Tool interoperability | MCP, FastMCP |
+| Financial data | SEC EDGAR |
+| Infrastructure | Docker, AWS EC2, Linux |
+| Testing and CI | pytest, Ruff, GitHub Actions |
+| Dependency management | uv |
+
+## Getting Started
+
+### Installation
+
+Prerequisites: Python 3.11+ and uv.
+
+```bash
+git clone https://github.com/96zack/financial-research-copilot.git
+cd financial-research-copilot
+uv sync --locked
+```
+
+### Configuration
+
+Create a local environment configuration:
+
+```bash
+cp .env.example .env
+```
+
+Configure the required credentials:
+
+| Variable | Description |
+|---|---|
+| `OPENAI_API_KEY` | LLM provider credential |
+| `COPILOT_API_KEY` | Research API authentication |
+| `VECTOR_STORE_DIR` | Optional vector store path |
+| `HF_HOME` | Optional embedding model cache path |
+
+Generate an application API key:
+
+```bash
+uv run python -c "import secrets; print(secrets.token_urlsafe(32))"
+```
+
+Store the generated key in `.env`.
+Never commit credentials to version control.
+
+The research endpoints require an initialized vector store.
+The current retrieval corpus contains Apple's indexed 10-K.
+
+### Run the Application
+
+```bash
+uv run uvicorn financial_research_copilot.api.main:app \
+    --host 127.0.0.1 \
+    --port 8000 \
+    --env-file .env
+```
+
+Open the interactive API documentation at:
+
+http://127.0.0.1:8000/docs
+
+## API Reference
+
+| Method | Endpoint | Authentication | Description |
+|---|---|---|---|
+| GET | `/health` | No | Application liveness |
+| GET | `/ready` | No | Runtime readiness |
+| POST | `/v1/rag` | Yes | Evidence-grounded research |
+| POST | `/v1/agent` | Yes | Multi-step financial reasoning |
+| GET | `/docs` | No | Interactive API documentation |
+
+### Example: Financial Research Agent
+
+Load the application API key into a temporary shell variable:
+
+```bash
+COPILOT_KEY=$(uv run python -c 'from dotenv import dotenv_values; print(dotenv_values(".env")["COPILOT_API_KEY"].strip())')
+```
+
+```bash
+curl -X POST http://127.0.0.1:8000/v1/agent \
+    -H "Content-Type: application/json" \
+    -H "X-API-Key: $COPILOT_KEY" \
+    -d '{
+        "question": "What was the relative percentage change in Apple total gross margin percentage from FY2025 to FY2026? Use the calculator.",
+        "max_iterations": 5,
+        "max_tool_calls": 10
+    }'
+```
+
+```bash
+unset COPILOT_KEY
+```
+
+Observed result:
+
+- FY2025 gross margin: 46.9%
+- FY2026 gross margin: 48.8%
+- Relative increase: 4.05%
+- Percentage-point increase: 1.9 pp
+- Tool execution: semantic search followed by calculator
+- Source: Apple FY2026 Form 10-K
+
+## Financial Research Tools
 
 | Tool | Description |
 |---|---|
-| `calculate_percentage_change` | Calculates relative percentage changes with numerical input validation. |
-| `search_filings` | Retrieves relevant financial information from the locally indexed Apple 10-K. |
-| `get_latest_filing` | Retrieves the latest SEC filing metadata for a specified company and filing type. |
+| `search_filings` | Retrieves relevant financial document passages |
+| `calculate_percentage_change` | Performs validated relative change calculations |
+| `get_latest_filing` | Retrieves SEC filing metadata |
 
-### Agent Execution
+The tools are available through both the internal agent
+registry and a standalone MCP server.
 
-The agent follows an iterative execution loop:
-
-1. Submit the user question and available tool schemas to the LLM.
-2. Extract and validate requested tool calls.
-3. Execute tools and serialize their results.
-4. Return tool results to the LLM for further reasoning.
-5. Repeat until a final answer is generated or an execution limit is reached.
-
-### Reliability Safeguards
-
-- Schema-based and business-level input validation.
-- Configurable iteration and tool-call limits.
-- Structured tool execution errors.
-- Retrieval context budgeting.
-- Evidence-grounded financial reasoning instructions.
-- LLM request retries, latency logging and token usage monitoring.
-
-## Reliability and Observability
-
-The Financial Research Copilot implements several reliability mechanisms for LLM-powered financial research:
-
-- Configurable request timeouts and bounded retries.
-- Exponential backoff with jitter for transient API failures.
-- Non-retryable error detection, including authentication and insufficient quota errors.
-- Application-specific exception hierarchy and response validation.
-- Optional strict citation validation.
-- Structured logging for request latency, token usage, and estimated API costs.
-- Evaluation-level fault isolation for known application exceptions.
-- Separate reporting of execution reliability and answer quality.
-
-## Model Context Protocol (MCP)
-
-The project exposes its financial research tools through a
-Model Context Protocol (MCP) server, enabling external AI
-applications to discover and execute tools through a
-standardized interface.
-
-### Architecture
-
-- **MCP Server:** Registers financial research tools using
-  FastMCP and automatically generates tool schemas.
-- **MCP Client:** Establishes asynchronous connections,
-  discovers available tools and executes tool requests.
-- **Transport:** Uses stdio for local client-server communication.
-- **Shared Business Logic:** Reuses the underlying financial
-  research functions without duplicating implementations.
-
-### Key Features
-
-- Automatic tool discovery and schema generation.
-- Schema-level and business-level input validation.
-- Asynchronous session lifecycle management.
-- Persistent sessions supporting multiple tool calls.
-- Cached embedding models and retrieval resources.
-- Structured tool responses and error reporting.
-- Tool-level fault isolation.
-
-### Run the MCP Server
+Run the MCP server:
 
 ```bash
 uv run python -m financial_research_copilot.mcp_server.server
 ```
 
-### Run the MCP Client
+## Reliability and Security
 
-```bash
-uv run python -m financial_research_copilot.mcp_server.client
-```
+- Structured API contracts and centralized exception handling.
+- Schema-level and business-level tool input validation.
+- Bounded LLM retries with exponential backoff and jitter.
+- Citation validation and insufficient-evidence detection.
+- Configurable agent iteration and tool-call limits.
+- Retrieval context budgeting.
+- Latency, token usage, and estimated cost logging.
+- API key authentication using constant-time comparison.
+- Shared concurrency limit of two research requests per process.
+- Independent liveness and readiness endpoints.
 
-### Persistent Session Example
-
-```python
-import asyncio
-
-from financial_research_copilot.mcp_server.client import (
-    open_mcp_session,
-)
-
-
-async def main():
-    async with open_mcp_session() as session:
-        tools = await session.list_tools()
-
-        result = await session.call_tool(
-            "calculate_percentage_change",
-            arguments={
-                "old_value": 100,
-                "new_value": 120,
-            },
-        )
-
-        print(result.structuredContent)
-
-
-asyncio.run(main())
-```
-
-### End-to-End Experiment
-
-```bash
-uv run python -m experiments.mcp_experiment
-```
-
-The experiment validates tool discovery, financial calculations,
-SEC metadata retrieval, semantic search, input validation,
-resource reuse and recovery after tool-level failures.
+The readiness endpoint verifies resource availability and
+credential configuration, rather than external provider
+connectivity or credential validity.
 
 ## Evaluation and Performance
 
-The project includes evaluation frameworks for retrieval quality,
-RAG response quality, agent behavior and MCP integration.
+### Research Quality
 
-### Retrieval Evaluation
+| Component | Metric | Observed Result |
+|---|---|---:|
+| Retrieval | Indexed chunks | 305 |
+| Retrieval | Precision@3 | 77.8% |
+| Retrieval | MRR@3 | 0.833 |
+| Retrieval | Exact duplicate groups | 0 |
+| RAG | Citation coverage | 80% |
+| RAG | Citation precision | 100% |
+| RAG | Grounding score | 96% |
+| RAG | Abstention accuracy | 100% |
+| Agent | Behavioral pass rate | 6/6 |
+| MCP | Integration scenarios passed | 7/7 |
+
+### Engineering Performance
+
+| Metric | Observed Result |
+|---|---:|
+| Automated regression tests | 816 passed |
+| Local Docker image disk usage | 9.62 GB to 1.68 GB |
+| Docker image size reduction | 82.5% |
+| Agent evaluation token reduction | 5.3% |
+| MCP cold semantic search | 761.91 ms |
+| MCP warm semantic search | 29.42 ms |
+
+CPU-specific dependency management and Docker build caching
+substantially reduced the container footprint.
+
+Prompt refinement and context budgeting were associated with
+lower aggregate agent token consumption while maintaining
+the observed behavioral pass rate.
+
+These results were obtained from small, domain-specific
+evaluation datasets and individual experiments. They are
+not statistically robust production benchmarks.
+
+## Cloud Deployment
+
+Version 0.1.2 was deployed and validated on AWS EC2 using
+a CPU-optimized Docker image.
+
+| Infrastructure | Configuration |
+|---|---|
+| Instance | AWS EC2 t3.small |
+| Operating system | Ubuntu 24.04 LTS |
+| Compute | 2 vCPUs, 2 GiB RAM |
+| Storage | 20 GiB gp3 |
+| Swap | 2 GiB |
+| Access | Private SSH tunnel |
+| Model cache | Persistent Docker volume |
+| Vector store | Read-only bind mount |
+
+### Live Deployment Validation
 
 | Metric | Result |
 |---|---:|
-| Indexed document chunks | 305 |
-| Precision@3 | 0.778 |
-| MRR@3 | 0.833 |
-| Exact duplicate chunk groups | 0 |
+| Liveness and readiness | HTTP 200 |
+| Missing or invalid API key | HTTP 401 |
+| Authenticated RAG | HTTP 200 |
+| Authenticated agent | HTTP 200 |
+| RAG first-request latency | 5.563 s |
+| Agent latency | 3.445 s |
+| Agent tool success | 2/2 |
+| Post-request container memory | 518.9 MiB |
+| Container restarts | 0 |
+| OOM termination | False |
 
-The retrieval pipeline was evaluated using financial research
-questions with manually identified relevant document chunks.
+The application is bound to the host loopback interface
+and accessed through an SSH tunnel rather than a publicly
+exposed application port.
 
-### RAG Evaluation
+The reported measurements represent smoke-test observations,
+not sustained load-test results.
 
-| Metric | Result |
-|---|---:|
-| Evaluation cases | 5 |
-| Execution success rate | 100% |
-| Citation coverage | 80% |
-| Citation precision | 100% |
-| Grounding score | 96% |
-| Abstention accuracy | 100% |
+## Development
 
-The evaluation framework measures citation validity, claim
-grounding and the ability to abstain when available evidence
-is insufficient.
+Run linting, formatting checks, and automated tests:
 
-### Agent Evaluation
+```bash
+uv run ruff check .
+uv run ruff format --check .
+uv run pytest -q
+```
 
-The agent evaluation framework measures tool selection,
-execution sequence, failure handling, redundant tool calls
-and execution latency.
-
-| Metric | Baseline | Optimized |
-|---|---:|---:|
-| Evaluation cases | 6 | 6 |
-| Behavioral pass rate | 100% | 100% |
-| Total LLM tokens | 15,942 | 15,102 |
-| Mean latency | 4.13 s | 4.47 s |
-| Mean execution rounds | 1.00 | 1.33 |
-| Mean excess tool calls | 0.00 | 0.17 |
-
-Prompt refinement and retrieval context budgeting reduced
-aggregate token consumption by approximately 5.3% while
-maintaining the behavioral pass rate.
-
-The optimized agent consumed more execution rounds and
-experienced slightly higher average latency, demonstrating
-the trade-off between retrieval strategy, context consumption
-and execution efficiency.
-
-### MCP Performance
-
-| Operation | Observed Latency |
-|---|---:|
-| Server initialization | 2,511.49 ms |
-| Calculator | 2.57 ms |
-| SEC metadata retrieval | 127.66 ms |
-| Cold semantic search | 761.91 ms |
-| Warm semantic search | 29.42 ms |
-
-Persistent MCP sessions enabled reuse of initialized embedding
-models and retrieval resources. The warm search was approximately
-25.9 times faster than the cold search in the observed experiment.
-
-All seven MCP integration scenarios behaved as expected,
-including schema validation, business validation and successful
-execution following tool-level failures.
-
-### Evaluation Commands
+Run evaluation experiments:
 
 ```bash
 uv run python -m experiments.rag_eval_runner
@@ -201,247 +315,59 @@ uv run python -m experiments.agent_eval_runner
 uv run python -m experiments.mcp_experiment
 ```
 
-### Evaluation Limitations
-
-- Evaluation datasets are small and domain-specific.
-- Retrieval currently focuses on a single indexed Apple 10-K.
-- LLM-based grounding evaluation may introduce evaluator bias.
-- Agent behavioral metrics do not guarantee factual correctness.
-- Performance measurements represent individual experimental runs
-  rather than statistically robust benchmarks.
-- Prompt refinement and context budgeting were introduced together,
-  preventing independent attribution of their effects.
-- Cold and warm MCP searches used different queries.
-
-### Current Scope
-
-The MCP server and client currently operate independently
-of the LLM agent. Both interfaces share the same underlying
-financial research tools.
-
-Future development will integrate MCP-based tool discovery
-and execution into the agent orchestration layer.
-### Evaluation Results
-
-The latest evaluation was conducted on five financial research questions using Apple's cached 10-K filings and top-3 semantic retrieval.
-
-| Metric | Result |
-|---|---:|
-| Execution success rate | 100% |
-| Citation coverage | 80% |
-| Citation precision | 100% |
-| Grounding score | 96% |
-| Abstention accuracy | 100% |
-| Citation validity rate | 100% |
-
-These results represent a small evaluation dataset and should not be interpreted as general production performance.
-
-## Known Limitations
-
-- Semantic retrieval currently supports a single indexed Apple 10-K.
-- Filing ingestion and vector store updates are performed manually.
-- Agent tool execution is sequential rather than parallel.
-- Agent execution limits control iteration and tool-call counts,
-  but do not enforce end-to-end time or token budgets.
-- MCP sessions support local stdio transport only.
-- The LLM agent currently uses an internal tool registry rather
-  than MCP-based tool discovery and execution.
-- Observability is primarily logging-based, without persistent
-  request-level tracing.
-- Evaluation datasets remain limited in size and coverage.
-
-## Development Roadmap
-
-### Phase 1 — Deployment and API Integration
-
-- [ ] Expose RAG and agent functionality through FastAPI.
-- [ ] Define structured API request and response models.
-- [ ] Implement API-level error handling and integration tests.
-- [ ] Containerize the application using Docker.
-- [ ] Configure environment variables and secret management.
-- [ ] Implement health checks and request-level safeguards.
-- [ ] Deploy the application to a cloud environment.
-
-### Phase 2 — Production Engineering
-
-- [ ] Implement persistent agent execution tracing.
-- [ ] Track request-level latency, token usage and estimated cost.
-- [ ] Integrate MCP-based tool discovery and execution into the agent.
-- [ ] Implement connection timeouts and session recovery.
-- [ ] Expand agent and RAG evaluation datasets.
-- [ ] Establish reproducible performance benchmarks.
-- [ ] Integrate deterministic evaluation checks into CI.
-
-### Phase 3 — Capability Expansion
-
-- [ ] Support multiple companies and filing types.
-- [ ] Automate filing ingestion and vector store updates.
-- [ ] Introduce parallel execution of independent tool calls.
-- [ ] Support remote MCP transport and authentication.
-- [ ] Explore hybrid retrieval and reranking.
-- [ ] Develop an interactive research interface.
-
-### Run Evaluation
-
-`uv run python -m experiments.rag_eval_runner`
-
-Evaluation reports are saved locally to `data/evaluation/rag_eval_reliability.json`, including successful results, failure records, model configuration, and aggregate metrics.
-
-### Week 4 — Semantic Retrieval
-
-Implemented a semantic retrieval pipeline for SEC filings using Sentence Transformers (`all-MiniLM-L6-v2`), cosine similarity, top-K ranking, and a persistent vector store.
-
-**Retrieval quality improvements**
-- Added exact-text chunk deduplication, reducing the Apple 10-K corpus from 311 to 305 chunks and eliminating six redundant chunks.
-- Introduced sentence-aware splitting for oversized paragraphs to reduce mid-word fragmentation.
-- Built retrieval evaluation utilities for Precision@K, Recall@K, reciprocal rank, and mean reciprocal rank.
-
-**Evaluation findings**
-- Mean Precision@3 changed from 0.889 to 0.778.
-- MRR@3 changed from 1.000 to 0.833.
-- Exact duplicate count fell from six to zero.
-- AI-risk retrieval remained strong, while gross-margin retrieval revealed that short, semantically similar passages can outrank more informative evidence.
-
-**Limitations and next steps**
-
-Evaluation used three manually labeled questions and top-10 candidate pools. Results are preliminary and do not establish general retrieval performance. Future improvements will investigate chunk context, reranking, and a larger fixed relevance benchmark.
-
-# Financial Research Copilot
-
-A Python-based financial research assistant designed to help users
-analyze SEC filings and answer questions about public companies.
-
-> Status: Early development. The current application provides a
-> FastAPI foundation with a mock question-answering endpoint.
-
-## Project Goals
-
-The planned application will:
-
-- Retrieve and process SEC 10-K and 10-Q filings.
-- Split financial documents into searchable chunks.
-- Generate embeddings and retrieve relevant passages.
-- Answer financial questions using an LLM.
-- Provide citations to source documents.
-- Evaluate retrieval and answer quality.
-
-## Tech Stack
-
-- Python 3.11
-- FastAPI and Pydantic
-- uv for dependency management
-- pytest for automated testing
-- Ruff for linting and formatting
-- GitHub Actions for continuous integration
-
-## Getting Started
-
-### Prerequisites
-
-Install Python 3.11 and uv.
-
-### Installation
-
-Clone the repository:
-
-```bash
-git clone https://github.com/96zack/financial-research-copilot.git
-cd financial-research-copilot
-```
-
-Install dependencies:
-
-```bash
-uv sync --frozen
-```
-
-### Run the API
-
-```bash
-uv run uvicorn financial_research_copilot.api.main:app --reload
-```
-
-Open http://127.0.0.1:8000/docs for interactive API documentation.
-
-## API Endpoints
-
-### GET /health
-
-Health check endpoint.
-
-Example response:
-
-```json
-{
-  "status": "ok"
-}
-```
-
-### POST /ask
-
-Accepts a financial question and returns a mock answer.
-
-Example request:
-
-```json
-{
-  "question": "What was Apple's revenue?"
-}
-```
-
-Example response:
-
-```json
-{
-  "answer": "Mock answer for: What was Apple's revenue?",
-  "sources": []
-}
-```
-
-The endpoint currently returns mock responses. Document retrieval
-and LLM integration are planned for later development.
-
-## Development
-
-Run linting:
-
-```bash
-uv run ruff check .
-```
-
-Check formatting:
-
-```bash
-uv run ruff format --check .
-```
-
-Run tests:
-
-```bash
-uv run pytest -v
-```
-
-## Continuous Integration
-
-GitHub Actions automatically runs linting, formatting checks,
+GitHub Actions automatically runs code quality checks
 and automated tests on pushes and pull requests.
+
+## Current Limitations
+
+- Semantic retrieval currently covers a single indexed Apple 10-K.
+- Filing ingestion and vector store updates are manual.
+- Agent tool execution is sequential.
+- MCP integration currently uses local stdio transport.
+- The agent does not yet execute tools through MCP.
+- Authentication uses a shared key rather than per-user identity.
+- Concurrency protection is process-local.
+- No end-to-end execution deadline or cost budget.
+- No persistent request-level tracing.
+- No sustained load testing or multi-tenant deployment.
+- Evaluation datasets remain limited in size and coverage.
 
 ## Roadmap
 
-- [x] FastAPI application setup
-- [x] Pydantic request and response schemas
-- [x] Automated API tests
-- [x] Ruff linting and formatting
-- [x] GitHub Actions CI
-- [ ] SEC filing ingestion
-- [ ] Document chunking
-- [ ] Embeddings and vector search
-- [ ] Retrieval-augmented generation
-- [ ] Evaluation framework
-- [ ] Deployment
+### Phase 1 — Research System and Deployment
+
+- [x] SEC filing ingestion and document processing
+- [x] Semantic retrieval and persistent vector store
+- [x] Citation-grounded RAG
+- [x] Multi-step financial research agent
+- [x] MCP server and client
+- [x] Evaluation frameworks
+- [x] REST API and integration testing
+- [x] CPU-optimized Docker deployment
+- [x] AWS cloud deployment
+- [x] Authentication and concurrency safeguards
+
+### Phase 2 — Production Engineering
+
+- [ ] Persistent request and agent execution tracing
+- [ ] Request-level latency, token usage, and cost tracking
+- [ ] MCP-based agent tool discovery and execution
+- [ ] Connection recovery and execution deadlines
+- [ ] Database-backed resource and metadata management
+- [ ] Expanded evaluation datasets and CI evaluation checks
+- [ ] Reproducible benchmarks and concurrent load testing
+
+### Phase 3 — Capability Expansion
+
+- [ ] Multi-company and multi-filing retrieval
+- [ ] Automated filing ingestion and background processing
+- [ ] Financial data normalization and provenance
+- [ ] Hybrid retrieval and reranking
+- [ ] Parallel execution of independent tools
+- [ ] Remote MCP transport and authentication
+- [ ] Interactive financial research interface
 
 ## Disclaimer
 
-This project is for educational and research purposes.
+This project is intended for educational and research purposes.
 It does not provide investment advice.
-

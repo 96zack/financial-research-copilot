@@ -1,3 +1,4 @@
+import os
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
@@ -19,8 +20,16 @@ EMBEDDING_MODEL = "sentence-transformers/all-MiniLM-L6-v2"
 
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
 
-VECTOR_STORE_DIR = PROJECT_ROOT / "data" / "vector_store" / "apple_10k"
+DEFAULT_VECTOR_STORE_DIR = PROJECT_ROOT / "data" / "vector_store" / "apple_10k"
 MAX_CONTEXT_CHARS = 4000
+
+
+def get_vector_store_dir() -> Path:
+    var = os.getenv("VECTOR_STORE_DIR", default="")
+    stripped_result = var.strip()
+    if not stripped_result:
+        return DEFAULT_VECTOR_STORE_DIR
+    return Path(stripped_result)
 
 
 @lru_cache(maxsize=1)
@@ -31,7 +40,7 @@ def load_search_resources() -> tuple[
 ]:
     """Load and cache resources required for filing search."""
 
-    store = VectorStore(str(VECTOR_STORE_DIR))
+    store = VectorStore(str(get_vector_store_dir()))
 
     if not (Path(store.directory) / "manifest.json").exists():
         raise RetrievalError(f"Vector store manifest not found: {store.directory}")
@@ -49,6 +58,28 @@ def search_filings(
 ) -> list[dict[str, Any]]:
     """Search indexed SEC filings for relevant excerpts."""
 
+    retrieved_chunks = retrieve_chunks(query, k)
+    results: list[dict[str, Any]] = []
+    for chunk, score in retrieved_chunks:
+        results.append(
+            {
+                "chunk_id": chunk.chunk_id,
+                "text": chunk.text,
+                "score": float(score),
+                "company_name": chunk.metadata.company_name,
+                "form": chunk.metadata.form,
+                "filing_date": chunk.metadata.filing_date,
+                "source_url": chunk.metadata.source_url,
+            }
+        )
+
+    return apply_context_budget(results, max_chars=MAX_CONTEXT_CHARS)
+
+
+def retrieve_chunks(
+    query: str,
+    k: int = 3,
+) -> list[tuple[DocumentChunk, float]]:
     if not query.strip():
         raise InvalidInputError("empty query")
     if not 1 <= k <= 10:
@@ -66,20 +97,10 @@ def search_filings(
         document_vectors=embeddings,
         k=k,
     )
-    results: list[dict[str, Any]] = []
+
+    results: list[tuple[DocumentChunk, float]] = []
     for index, score in retrieval_results:
         chunk = chunks[index]
+        results.append((chunk, score))
 
-        results.append(
-            {
-                "chunk_id": chunk.chunk_id,
-                "text": chunk.text,
-                "score": float(score),
-                "company_name": chunk.metadata.company_name,
-                "form": chunk.metadata.form,
-                "filing_date": chunk.metadata.filing_date,
-                "source_url": chunk.metadata.source_url,
-            }
-        )
-
-    return apply_context_budget(results, max_chars=MAX_CONTEXT_CHARS)
+    return results
