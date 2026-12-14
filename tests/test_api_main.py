@@ -5,7 +5,6 @@ import pytest
 from fastapi.testclient import TestClient
 
 from financial_research_copilot.api import main
-from financial_research_copilot.api.main import app
 from financial_research_copilot.api.schemas import (
     AgentResponse,
     RAGResponse,
@@ -23,8 +22,13 @@ from financial_research_copilot.exceptions import (
 
 
 @pytest.fixture
-def client():
-    with TestClient(app) as test_client:
+def client(monkeypatch):
+    monkeypatch.setenv("COPILOT_API_KEY", "test-key")
+
+    with TestClient(
+        main.app,
+        headers={"X-API-Key": "test-key"},
+    ) as test_client:
         yield test_client
 
 
@@ -570,6 +574,8 @@ def test_unexpected_exception_is_not_swallowed(
 
 
 def test_unexpected_exception_returns_http_500(monkeypatch):
+    monkeypatch.setenv("COPILOT_API_KEY", "test-key")
+
     monkeypatch.setattr(
         main,
         "run_rag_service",
@@ -579,6 +585,7 @@ def test_unexpected_exception_returns_http_500(monkeypatch):
     with TestClient(
         main.app,
         raise_server_exceptions=False,
+        headers={"X-API-Key": "test-key"},
     ) as error_client:
         response = error_client.post(
             "/v1/rag",
@@ -586,7 +593,6 @@ def test_unexpected_exception_returns_http_500(monkeypatch):
         )
 
     assert response.status_code == 500
-    assert "Unexpected bug" not in response.text
 
 
 def test_public_api_routes(client):

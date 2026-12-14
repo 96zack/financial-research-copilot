@@ -18,8 +18,13 @@ from tests.factories import (
 
 
 @pytest.fixture
-def client():
-    with TestClient(app) as test_client:
+def client(monkeypatch):
+    monkeypatch.setenv("COPILOT_API_KEY", "test-key")
+
+    with TestClient(
+        app,
+        headers={"X-API-Key": "test-key"},
+    ) as test_client:
         yield test_client
 
 

@@ -72,3 +72,4 @@ class ReadinessResponse(BaseModel):
     status: Literal["ready", "not_ready"]
     vector_store: bool
     llm_configured: bool
+    auth_configured: bool

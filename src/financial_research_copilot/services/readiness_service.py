@@ -1,5 +1,6 @@
 import os
 
+from financial_research_copilot.api.auth import get_expected_api_key
 from financial_research_copilot.tools.filing_search import get_vector_store_dir
 
 
@@ -20,3 +21,7 @@ def check_llm_configuration() -> bool:
     if not stripped_api:
         return False
     return True
+
+
+def check_auth_configuration() -> bool:
+    return bool(get_expected_api_key())
