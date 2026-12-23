@@ -4,9 +4,25 @@ import pytest
 
 from financial_research_copilot.observability.cost import ModelPricing
 from financial_research_copilot.observability.metrics import (
+    LLMRequestMetrics,
     build_llm_request_metrics,
+    build_llm_span_attributes,
     extract_token_usage,
 )
+
+
+@pytest.fixture
+def sample_llm_metrics():
+    return LLMRequestMetrics(
+        model="test-model",
+        operation="text_generation",
+        latency_ms=1250.0,
+        success=True,
+        input_tokens=1000,
+        output_tokens=200,
+        total_tokens=1200,
+        estimated_cost_usd=0.0025,
+    )
 
 
 def test_extract_token_usage_complete():
@@ -138,3 +154,102 @@ def test_build_llm_request_metrics_missing_usage():
     assert metrics.output_tokens is None
     assert metrics.total_tokens is None
     assert metrics.estimated_cost_usd is None
+
+
+def test_build_llm_span_attributes(sample_llm_metrics):
+    result = build_llm_span_attributes(sample_llm_metrics)
+
+    assert result == {
+        "model": "test-model",
+        "operation": "text_generation",
+        "input_tokens": 1000,
+        "output_tokens": 200,
+        "total_tokens": 1200,
+        "estimated_cost_usd": 0.0025,
+    }
+
+
+def test_llm_span_attributes_exclude_redundant_fields(
+    sample_llm_metrics,
+):
+    result = build_llm_span_attributes(sample_llm_metrics)
+
+    assert "latency_ms" not in result
+    assert "success" not in result
+
+
+def test_llm_span_attributes_preserve_missing_values():
+    metrics = LLMRequestMetrics(
+        model="test-model",
+        operation="text_generation",
+        latency_ms=500.0,
+        success=False,
+        input_tokens=None,
+        output_tokens=None,
+        total_tokens=None,
+        estimated_cost_usd=None,
+    )
+
+    result = build_llm_span_attributes(metrics)
+
+    assert result["input_tokens"] is None
+    assert result["output_tokens"] is None
+    assert result["total_tokens"] is None
+    assert result["estimated_cost_usd"] is None
+
+
+def test_llm_span_attributes_preserve_zero_values():
+    metrics = LLMRequestMetrics(
+        model="test-model",
+        operation="text_generation",
+        latency_ms=500.0,
+        success=True,
+        input_tokens=0,
+        output_tokens=0,
+        total_tokens=0,
+        estimated_cost_usd=0.0,
+    )
+
+    result = build_llm_span_attributes(metrics)
+
+    assert result["input_tokens"] == 0
+    assert result["output_tokens"] == 0
+    assert result["total_tokens"] == 0
+    assert result["estimated_cost_usd"] == 0.0
+
+
+def test_llm_span_attributes_preserve_numeric_types(
+    sample_llm_metrics,
+):
+    result = build_llm_span_attributes(sample_llm_metrics)
+
+    assert isinstance(result["input_tokens"], int)
+    assert isinstance(result["output_tokens"], int)
+    assert isinstance(result["total_tokens"], int)
+    assert isinstance(result["estimated_cost_usd"], float)
+
+
+def test_llm_span_attributes_return_independent_dicts(
+    sample_llm_metrics,
+):
+    first = build_llm_span_attributes(sample_llm_metrics)
+    second = build_llm_span_attributes(sample_llm_metrics)
+
+    first["model"] = "modified"
+
+    assert first is not second
+    assert second["model"] == "test-model"
+    assert sample_llm_metrics.model == "test-model"
+
+
+def test_llm_span_attributes_allowed_fields(sample_llm_metrics):
+    result = build_llm_span_attributes(sample_llm_metrics)
+
+    assert set(result) == {
+        "model",
+        "operation",
+        "input_tokens",
+        "output_tokens",
+        "total_tokens",
+        "estimated_cost_usd",
+    }

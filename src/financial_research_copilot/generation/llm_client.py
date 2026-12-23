@@ -2,7 +2,7 @@ import logging
 import os
 import time
 from collections.abc import Callable
-from typing import TypeVar
+from typing import Any, TypeVar
 
 from dotenv import load_dotenv
 from openai import (
@@ -32,7 +32,11 @@ from financial_research_copilot.observability.cost import (
 )
 from financial_research_copilot.observability.metrics import (
     build_llm_request_metrics,
+    build_llm_span_attributes,
     log_llm_request_metrics,
+)
+from financial_research_copilot.observability.tracing import (
+    start_span,
 )
 from financial_research_copilot.tools.executor import (
     ToolExecutionResult,
@@ -245,54 +249,83 @@ def execute_llm_request(
     operation_name: str = "unknown",
     pricing: ModelPricing | None = None,
 ) -> T:
-    """Execute an LLM request with retry and telemetry."""
+    """Execute an LLM request with retry, telemetry and tracing."""
+    attributes: dict[str, Any] = {
+        "model": model,
+        "operation": operation_name,
+        "max_attempts": max_attempts,
+    }
 
-    start = time.perf_counter()
+    attempt_count = 0
 
-    response: T | None = None
-    success = False
+    def traced_operation() -> T:
+        """Execute and trace one LLM request attempt."""
 
-    try:
-        response = execute_with_retry(
-            operation=operation,
-            retryable_exceptions=RETRYABLE_LLM_EXCEPTIONS,
-            max_attempts=max_attempts,
-            base_delay=1.0,
-            max_delay=10.0,
-            jitter=True,
-            should_retry=should_retry_llm_error,
-        )
-        success = True
-        return response
+        nonlocal attempt_count
 
-    except APIError as error:
-        raise LLMRequestError(f"LLM request failed ({type(error).__name__})") from error
+        attempt_count += 1
 
-    finally:
-        elapsed_ms = (time.perf_counter() - start) * 1000
+        attempt_attributes: dict[str, Any] = {
+            "model": model,
+            "operation": operation_name,
+            "attempt_number": attempt_count,
+            "max_attempts": max_attempts,
+        }
 
+        with start_span("llm_attempt", attempt_attributes):
+            return operation()
+
+    with start_span("llm_request", attributes):
+        start = time.perf_counter()
+
+        response: T | None = None
+        success = False
         try:
-            if pricing is None:
-                try:
-                    pricing = load_model_pricing()
-                except ValueError:
-                    logger.warning("Invalid model pricing configuration")
-            llm_request_metrics = build_llm_request_metrics(
-                model=model,
-                operation=operation_name,
-                latency_ms=elapsed_ms,
-                success=success,
-                response=response,
-                pricing=pricing,
+            response = execute_with_retry(
+                operation=traced_operation,
+                retryable_exceptions=RETRYABLE_LLM_EXCEPTIONS,
+                max_attempts=max_attempts,
+                base_delay=1.0,
+                max_delay=10.0,
+                jitter=True,
+                should_retry=should_retry_llm_error,
             )
+            success = True
+            return response
 
-            log_llm_request_metrics(llm_request_metrics)
+        except APIError as error:
+            raise LLMRequestError(
+                f"LLM request failed ({type(error).__name__})"
+            ) from error
 
-        except Exception as error:
-            logger.warning(
-                "Failed to record LLM telemetry (%s)",
-                type(error).__name__,
-            )
+        finally:
+            elapsed_ms = (time.perf_counter() - start) * 1000
+            attributes.update({"attempt_count": attempt_count})
+
+            try:
+                if pricing is None:
+                    try:
+                        pricing = load_model_pricing()
+                    except ValueError:
+                        logger.warning("Invalid model pricing configuration")
+                llm_request_metrics = build_llm_request_metrics(
+                    model=model,
+                    operation=operation_name,
+                    latency_ms=elapsed_ms,
+                    success=success,
+                    response=response,
+                    pricing=pricing,
+                )
+
+                attributes.update(build_llm_span_attributes(llm_request_metrics))
+
+                log_llm_request_metrics(llm_request_metrics)
+
+            except Exception as error:
+                logger.warning(
+                    "Failed to record LLM telemetry (%s)",
+                    type(error).__name__,
+                )
 
 
 def should_retry_llm_error(error: Exception) -> bool:
