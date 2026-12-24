@@ -5,6 +5,9 @@ from typing import Any
 from jsonschema import ValidationError, validate
 
 from financial_research_copilot.exceptions import CopilotError, InvalidInputError
+from financial_research_copilot.observability.tracing import (
+    start_span,
+)
 from financial_research_copilot.tools.registry import ToolSpec, get_tool
 from financial_research_copilot.tools.tool_call import ToolCall
 
@@ -52,17 +55,23 @@ def validate_tool_arguments(
 def execute_tool_call(call: ToolCall) -> ToolExecutionResult:
     """Validate and execute a registered tool call."""
 
+    attributes = {
+        "tool_name": call.name,
+        "call_id": call.call_id,
+    }
+
     try:
-        tool = get_tool(call.name)
-        arguments = parse_tool_arguments(call.arguments)
-        validate_tool_arguments(tool, arguments)
-        result = tool.handler(**arguments)
-        return ToolExecutionResult(
-            call_id=call.call_id,
-            name=call.name,
-            success=True,
-            output=result,
-        )
+        with start_span("tool_execution", attributes):
+            tool = get_tool(call.name)
+            arguments = parse_tool_arguments(call.arguments)
+            validate_tool_arguments(tool, arguments)
+            result = tool.handler(**arguments)
+            return ToolExecutionResult(
+                call_id=call.call_id,
+                name=call.name,
+                success=True,
+                output=result,
+            )
 
     except CopilotError as error:
         return ToolExecutionResult(

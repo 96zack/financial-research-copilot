@@ -1,4 +1,5 @@
 from dataclasses import dataclass
+from typing import Any
 
 from openai.types.responses import Response
 
@@ -10,6 +11,9 @@ from financial_research_copilot.exceptions import (
 from financial_research_copilot.generation.llm_client import (
     continue_tool_response,
     generate_tool_response,
+)
+from financial_research_copilot.observability.tracing import (
+    start_span,
 )
 from financial_research_copilot.tools.executor import (
     ToolExecutionResult,
@@ -47,36 +51,58 @@ def run_agent(
     tool_results: list[ToolExecutionResult] = []
     iterations = 0
 
-    response = generate_tool_response(question)
+    attributes: dict[str, Any] = {
+        "max_iterations": max_iterations,
+        "max_tool_calls": max_tool_calls,
+    }
 
-    while True:
-        validate_agent_response(response)
+    with start_span("agent_execution", attributes):
+        try:
+            response = generate_tool_response(question)
 
-        tool_calls = extract_tool_calls(response)
+            while True:
+                validate_agent_response(response)
 
-        if not tool_calls:
-            if not response.output_text.strip():
-                raise ResponseValidationError("Agent returned an empty answer")
+                tool_calls = extract_tool_calls(response)
 
-            return AgentResponse(
-                answer=response.output_text,
-                response_id=response.id,
-                iterations=iterations,
-                tool_results=tool_results,
+                if not tool_calls:
+                    if not response.output_text.strip():
+                        raise ResponseValidationError("Agent returned an empty answer")
+
+                    return AgentResponse(
+                        answer=response.output_text,
+                        response_id=response.id,
+                        iterations=iterations,
+                        tool_results=tool_results,
+                    )
+
+                if iterations >= max_iterations:
+                    raise AgentExecutionLimitError(
+                        "Tool calling iteration limit exhausted"
+                    )
+
+                if len(tool_results) + len(tool_calls) > max_tool_calls:
+                    raise AgentExecutionLimitError("Total tool-call budget exhausted")
+
+                iteration_attributes: dict[str, Any] = {
+                    "iteration_number": iterations + 1,
+                    "tool_call_count": len(tool_calls),
+                    "tool_failure_count": None,
+                }
+                with start_span("agent_iteration", iteration_attributes):
+                    current_results = execute_tool_calls(tool_calls)
+                    iteration_attributes["tool_failure_count"] = sum(
+                        not result.success for result in current_results
+                    )
+                    tool_results.extend(current_results)
+                    iterations += 1
+                    response = continue_tool_response(response.id, current_results)
+        finally:
+            attributes["iterations"] = iterations
+            attributes["tool_call_count"] = len(tool_results)
+            attributes["tool_failure_count"] = sum(
+                not result.success for result in tool_results
             )
-
-        if iterations >= max_iterations:
-            raise AgentExecutionLimitError("Tool calling iteration limit exhausted")
-
-        if len(tool_results) + len(tool_calls) > max_tool_calls:
-            raise AgentExecutionLimitError("Total tool-call budget exhausted")
-
-        current_results = execute_tool_calls(tool_calls)
-
-        tool_results.extend(current_results)
-        iterations = iterations + 1
-
-        response = continue_tool_response(response.id, current_results)
 
 
 def validate_agent_response(response: Response) -> None:
