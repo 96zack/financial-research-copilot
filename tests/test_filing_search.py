@@ -14,9 +14,13 @@ from tests.factories import make_chunk
 
 @pytest.fixture(autouse=True)
 def clear_search_cache():
-    filing_search.load_search_resources.cache_clear()
+    original_loader = filing_search.load_search_resources
+
+    original_loader.cache_clear()
+
     yield
-    filing_search.load_search_resources.cache_clear()
+
+    original_loader.cache_clear()
 
 
 @pytest.fixture

@@ -15,6 +15,9 @@ from financial_research_copilot.api.schemas import (
     RAGResponse,
     ReadinessResponse,
 )
+from financial_research_copilot.api.tracing_middleware import (
+    tracing_middleware,
+)
 from financial_research_copilot.exceptions import CopilotError
 from financial_research_copilot.services.agent_service import (
     run_agent_service,
@@ -32,6 +35,7 @@ app = FastAPI(
     title="Financial Research Copilot",
     version="0.1.0",
 )
+app.middleware("http")(tracing_middleware)
 app.add_exception_handler(
     CopilotError,
     handle_copilot_error,
