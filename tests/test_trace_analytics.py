@@ -1,26 +1,20 @@
 import math
+from dataclasses import FrozenInstanceError, asdict
 
 import numpy as np
 import pytest
-
-from financial_research_copilot.observability.trace_analytics import (
-    calculate_percentile,
-)
-from financial_research_copilot.observability.trace_analytics import (
-    get_http_span,
-    get_spans_by_name,
-    safe_rate,
-)
-from dataclasses import FrozenInstanceError, asdict
 
 from financial_research_copilot.observability.trace_analytics import (
     HTTPMetrics,
     LLMMetrics,
     ToolMetrics,
     TraceAnalytics,
+    calculate_percentile,
+    get_http_span,
+    get_spans_by_name,
+    safe_rate,
     summarize_traces,
 )
-
 
 # ============================================================
 # Standard percentile calculations
@@ -189,10 +183,7 @@ def test_percentile_matches_numpy(percentile):
 def test_percentile_monotonicity():
     values = [500, 100, 300, 900, 200, 1500]
 
-    results = [
-        calculate_percentile(values, p)
-        for p in range(101)
-    ]
+    results = [calculate_percentile(values, p) for p in range(101)]
 
     assert results == sorted(results)
 
@@ -755,9 +746,7 @@ def test_summarize_retry_exhaustion():
 
 
 def test_summarize_missing_attempt_number():
-    trace = make_analytics_trace(
-        make_analytics_span("llm_attempt")
-    )
+    trace = make_analytics_trace(make_analytics_span("llm_attempt"))
 
     result = summarize_traces([trace])
 

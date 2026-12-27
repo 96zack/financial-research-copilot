@@ -1,5 +1,5 @@
-from dataclasses import asdict
 import json
+from dataclasses import asdict
 
 from dotenv import load_dotenv
 
@@ -119,9 +119,7 @@ def main() -> None:
             ):
                 yield trace
 
-    agent_analytics = summarize_traces(
-        successful_agent_traces()
-    )
+    agent_analytics = summarize_traces(successful_agent_traces())
 
     print_analytics(agent_analytics)
 

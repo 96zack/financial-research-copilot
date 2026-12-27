@@ -74,6 +74,7 @@ MCP-based agent orchestration is planned.
 | [Evaluation](docs/evaluation.md) | Research quality, experimental results, and performance analysis |
 | [MCP Integration](docs/mcp.md) | Tool interoperability, persistent sessions, and integration design |
 | [Development Log](docs/development_log.md) | Engineering milestones and lessons learned |
+| [Observability](docs/observability.md) | Execution tracing, telemetry and operational analytics |
 ## Technology Stack
 
 | Layer | Technology |
@@ -219,6 +220,16 @@ uv run python -m financial_research_copilot.mcp_server.server
 The readiness endpoint verifies resource availability and
 credential configuration, rather than external provider
 connectivity or credential validity.
+
+## Observability and Reliability
+
+- Request-level tracing with hierarchical execution spans
+- HTTP trace ID correlation across API, agent, tool and LLM operations
+- Retry-aware LLM telemetry and token usage tracking
+- Persistent JSONL trace storage with asynchronous file offloading
+- Operational analytics including success rates and P50/P95/P99 latency
+- Concurrent request isolation and failure-tolerant instrumentation
+
 
 ## Evaluation and Performance
 

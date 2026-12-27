@@ -1,9 +1,8 @@
 import math
-
-from dataclasses import dataclass
-from typing import Any
 from collections.abc import Iterable
+from dataclasses import dataclass
 from statistics import mean
+from typing import Any
 
 
 @dataclass(frozen=True)
