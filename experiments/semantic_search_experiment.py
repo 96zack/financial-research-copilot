@@ -1,6 +1,8 @@
+import os
 from pathlib import Path
 from time import perf_counter
 
+from dotenv import load_dotenv
 from sentence_transformers import SentenceTransformer
 
 from financial_research_copilot.ingestion.document_pipeline import (
@@ -10,6 +12,7 @@ from financial_research_copilot.retrieval.search import top_k_search
 from financial_research_copilot.retrieval.vector_store import VectorStore
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
+load_dotenv(PROJECT_ROOT / ".env")
 
 store = VectorStore(str(PROJECT_ROOT / "data" / "vector_store" / "apple_10k"))
 model_name = "sentence-transformers/all-MiniLM-L6-v2"
@@ -26,13 +29,17 @@ if (Path(store.directory) / "manifest.json").exists():
 else:
     print("Generating document embeddings...")
 
+    user_agent = os.getenv("SEC_USER_AGENT", "").strip()
+
+    if not user_agent:
+        raise ValueError("SEC_USER_AGENT is not configured")
+
     result = ingest_and_chunk_filing(
         cik="0000320193",
         form_type="10-K",
-        user_agent="FinancialResearchCopilot zackchen96@example.com",
+        user_agent=user_agent,
     )
 
-    # Extract chunks using your existing pipeline structure.
     chunks = result["chunks"]
 
     document_embeddings = model.encode(
