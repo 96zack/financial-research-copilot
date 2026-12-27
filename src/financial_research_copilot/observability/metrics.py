@@ -1,5 +1,6 @@
 import logging
 from dataclasses import dataclass
+from typing import Any
 
 from financial_research_copilot.observability.cost import (
     ModelPricing,
@@ -119,3 +120,18 @@ def log_llm_request_metrics(
         metrics.total_tokens,
         cost_display,
     )
+
+
+def build_llm_span_attributes(
+    metrics: LLMRequestMetrics,
+) -> dict[str, Any]:
+    """Convert LLM request metrics into trace span attributes."""
+
+    return {
+        "model": metrics.model,
+        "operation": metrics.operation,
+        "input_tokens": metrics.input_tokens,
+        "output_tokens": metrics.output_tokens,
+        "total_tokens": metrics.total_tokens,
+        "estimated_cost_usd": metrics.estimated_cost_usd,
+    }
