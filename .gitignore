@@ -21,3 +21,7 @@ data/
 
 # Runtime execution traces
 data/traces/
+
+# IDE configuration
+.idea/
+*.iml
